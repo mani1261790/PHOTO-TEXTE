@@ -9,9 +9,21 @@ const password = randomBytes(24).toString('hex');
 const profile = process.env.WRANGLER_PROFILE ? ['--profile', process.env.WRANGLER_PROFILE] : [];
 const sql = (command) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--remote', '--env', '', ...profile, '--command', command, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
 const post = (path, body, origin = base) => fetch(base + path, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+// A successful upload can precede route/asset propagation at a runner's edge.
+// Retry only read-only page readiness; never mask failed authentication checks.
+async function waitForPage(path) {
+  for (let attempt = 0; attempt < 12; attempt++) {
+    const response = await fetch(base + path, { signal: AbortSignal.timeout(20_000) });
+    await response.body?.cancel();
+    if (response.status === 200) return;
+    console.log(`Page readiness ${path}: HTTP ${response.status}, attempt ${attempt + 1}/12, mitigation=${response.headers.get('cf-mitigated') ?? 'none'}`);
+    if (attempt === 11) assert.fail(`${path} unavailable: HTTP ${response.status}`);
+    await new Promise(resolve => setTimeout(resolve, 5_000));
+  }
+}
 let attemptedSignup = false;
 try {
-  for (const path of ['/login', '/reset-password']) assert.equal((await fetch(base + path, { signal: AbortSignal.timeout(20_000) })).status, 200, `${path} unavailable`);
+  for (const path of ['/login', '/reset-password']) await waitForPage(path);
   attemptedSignup = true;
   assert.equal((await post('/api/auth/signup', { email, password, display_name: 'Deployment verification' })).status, 201, 'Signup failed');
   const rows = sql(`SELECT substr(password,1,20) AS prefix FROM account WHERE providerId='credential' AND userId=(SELECT id FROM "user" WHERE email='${email}')`);
