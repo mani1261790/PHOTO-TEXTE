@@ -43,7 +43,8 @@
     "BETTER_AUTH_URL": "https://phototexte.noema-learn.uk",
     "OPENAI_MODEL": "gpt-4o-mini",
     "PHOTO_BUCKET": "photos",
-    "EXPORT_BUCKET": "exports"
+    "EXPORT_BUCKET": "exports",
+    "AUTH_EMAIL_FROM": "no-reply@noema-learn.uk"
   },
   "observability": {
     "enabled": true

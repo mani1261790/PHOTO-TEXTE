@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
+import Link from 'next/link';
 import { FormEvent, Suspense, useState } from 'react';
 
 import { apiFetch } from '@/lib/api/fetcher';
@@ -166,6 +167,9 @@ function LoginContent() {
                 : t('アカウント作成', 'Créer un compte')}
           </button>
         </form>
+        {mode === 'login' ? (
+          <p><Link href="/reset-password">{t('パスワードを忘れた方', 'Mot de passe oublié ?')}</Link></p>
+        ) : null}
         {notice ? <p className="info-chip">{notice}</p> : null}
         {error ? <p className="error">{error}</p> : null}
       </div>
