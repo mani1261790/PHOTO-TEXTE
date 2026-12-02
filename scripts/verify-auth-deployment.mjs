@@ -4,16 +4,21 @@ import { execFileSync } from 'node:child_process';
 
 const base = process.env.AUTH_VERIFY_URL;
 assert(base && ['https://phototexte.noema-learn.uk', 'https://photo-texte-dev.mani1261790.workers.dev'].includes(base), 'Set AUTH_VERIFY_URL to a known deployment');
+// CI can test the same production Worker through its existing workers.dev route.
+// Origin validation remains tied to the canonical public URL.
+const transport = process.env.AUTH_VERIFY_TRANSPORT_URL ?? base;
+assert(transport === base || (base === 'https://phototexte.noema-learn.uk' && transport === 'https://photo-texte.mani1261790.workers.dev'), 'Unexpected verification transport');
+console.log(`Verifying ${base} through ${transport}`);
 const email = `deployment-check-${randomUUID()}@example.invalid`;
 const password = randomBytes(24).toString('hex');
 const profile = process.env.WRANGLER_PROFILE ? ['--profile', process.env.WRANGLER_PROFILE] : [];
 const sql = (command) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--remote', '--env', '', ...profile, '--command', command, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
-const post = (path, body, origin = base) => fetch(base + path, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+const post = (path, body, origin = base) => fetch(transport + path, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
 // A successful upload can precede route/asset propagation at a runner's edge.
 // Retry only read-only page readiness; never mask failed authentication checks.
 async function waitForPage(path) {
   for (let attempt = 0; attempt < 12; attempt++) {
-    const response = await fetch(base + path, { signal: AbortSignal.timeout(20_000) });
+    const response = await fetch(transport + path, { signal: AbortSignal.timeout(20_000) });
     await response.body?.cancel();
     if (response.status === 200) return;
     console.log(`Page readiness ${path}: HTTP ${response.status}, attempt ${attempt + 1}/12, mitigation=${response.headers.get('cf-mitigated') ?? 'none'}`);
@@ -34,7 +39,7 @@ try {
   const cookies = login.headers.getSetCookie();
   assert(cookies.some(value => /HttpOnly/i.test(value) && /Secure/i.test(value)), 'Missing secure session cookie');
   const cookie = cookies.map(value => value.split(';')[0]).join('; ');
-  assert.equal((await fetch(base + '/api/me', { headers: { cookie }, signal: AbortSignal.timeout(20_000) })).status, 200, 'Authenticated session failed');
+  assert.equal((await fetch(transport + '/api/me', { headers: { cookie }, signal: AbortSignal.timeout(20_000) })).status, 200, 'Authenticated session failed');
   assert.equal((await post('/api/auth/login', { email, password: randomBytes(24).toString('hex') })).status, 400, 'Wrong password not rejected');
   assert.equal((await post('/api/auth/login', { email, password }, 'https://untrusted.example')).status, 403, 'Foreign origin not rejected');
   console.log('Authentication smoke test passed: versioned hash, login, session, wrong password, origin, recovery page.');
