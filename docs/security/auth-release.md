@@ -17,3 +17,5 @@
 DNS認証とクリック/開封追跡の無効化を確認し、送信ドメイン限定のSending accessキーをWorker Secretへ保存する。
 キーをソースやチャットに貼らない。実受信・リンク・パスワード変更の検証後に利用可能と報告する。
 Cloudflare AUTH_EMAIL bindingを使う旧経路も保持するが、両方未設定ならRESET_PASSWORD_DISABLEDを返す。
+
+本番の公開ドメインはGitHub runnerにCloudflareのBotチャレンジを返すため、CIは既存の同一Workerのworkers.dev URLへアクセスし、Originは公開ドメインを指定して認証を検証する。WAF設定は変更しない。公開ドメイン自体の到達性は別途確認する。
