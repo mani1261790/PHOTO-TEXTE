@@ -1,3 +1,4 @@
+import { guardAuthRequest } from '@/lib/auth/rate-limit';
 import { NextRequest } from 'next/server';
 
 import { badRequest } from '@/lib/api/errors';
@@ -11,6 +12,8 @@ import { getAppEnv } from '@/lib/cloudflare/context';
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await guardAuthRequest(req);
+    if (denied) return denied;
     const payload = await parseJson(req, signupSchema);
     const auth = await createAuth();
     const response = await auth.api.signUpEmail({

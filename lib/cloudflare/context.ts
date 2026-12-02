@@ -2,6 +2,9 @@ import { getCloudflareContext } from '@opennextjs/cloudflare';
 
 export interface AppEnv {
   DB: D1Database;
+  AUTH_EMAIL?: SendEmail;
+  RESEND_API_KEY?: string;
+  AUTH_EMAIL_FROM?: string;
   CONTENT_BUCKET: R2Bucket;
   ASSETS: Fetcher;
   WORKER_SELF_REFERENCE: Fetcher;
