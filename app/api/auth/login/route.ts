@@ -1,3 +1,4 @@
+import { guardAuthRequest } from '@/lib/auth/rate-limit';
 import { NextRequest } from 'next/server';
 
 import { badRequest } from '@/lib/api/errors';
@@ -9,6 +10,8 @@ import { migrateLegacyPassword } from '@/lib/auth/legacy-supabase';
 
 export async function POST(req: NextRequest) {
   try {
+    const denied = await guardAuthRequest(req);
+    if (denied) return denied;
     const payload = await parseJson(req, loginSchema);
     const auth = await createAuth();
     const signIn = () => auth.api.signInEmail({

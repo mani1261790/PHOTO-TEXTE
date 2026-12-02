@@ -1,4 +1,4 @@
-import { hashPassword } from 'better-auth/crypto';
+import { hashPassword } from '@/lib/auth/password';
 
 import { getAppEnv } from '@/lib/cloudflare/context';
 

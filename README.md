@@ -189,3 +189,7 @@ GitHub ActionsのRepository Secret `CLOUDFLARE_API_TOKEN` が必要です。
 デプロイ前に、D1マイグレーション、R2コピー、4つの本番秘密値、必要なら2つの旧Supabaseログイン値が揃っていることを確認してください。
 
 旧 `supabase/migrations` は移行元スキーマの記録として残しています。新しい変更は `cloudflare/migrations` に追加します。
+
+## 認証の公開と再設定メール
+
+保存済みパスワードとの互換性を公開前に検証します。[認証の公開条件](docs/security/auth-release.md)を参照してください。再設定メールは送信サービス接続後に有効になります。
