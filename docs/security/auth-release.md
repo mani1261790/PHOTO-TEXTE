@@ -7,7 +7,7 @@
 - `tests/login-compatibility.test.ts` は実ログインrouteとcreateAuthを通し、独立に生成した保存済み新形式ハッシュでログイン200、誤パスワード400を検証する。
 - PRとmain/devで全テスト・型・Cloudflareビルドを実行する。公開workflowも全テストと型チェック後にD1 migrationを適用する。
 - 本番とdevはD1を共有する。両方の認証互換性を維持する。
-- 公開後はログインと再設定ページを確認する。実アカウントによるログイン確認は別途必要。公開workflowのページ確認だけで認証成功と判断しない。
+- 公開後は `scripts/verify-auth-deployment.mjs` が使い捨て検証アカウントを作り、新形式保存・ログイン・セッション・誤パスワード拒否・不正Origin拒否・再設定ページを検証する。finallyで検証アカウントを削除する。メール送信や実ユーザーの認証情報は使わない。
 - 本番はmainのDeploy PHOTO-TEXTE production workflowから公開する。未コミットのローカルコードから公開しない。
 
 ## 再設定メール

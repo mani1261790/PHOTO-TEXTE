@@ -1,0 +1,34 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+
+const base = process.env.AUTH_VERIFY_URL;
+assert(base && ['https://phototexte.noema-learn.uk', 'https://photo-texte-dev.mani1261790.workers.dev'].includes(base), 'Set AUTH_VERIFY_URL to a known deployment');
+const email = `deployment-check-${randomUUID()}@example.invalid`;
+const password = randomBytes(24).toString('hex');
+const profile = process.env.WRANGLER_PROFILE ? ['--profile', process.env.WRANGLER_PROFILE] : [];
+const sql = (command) => JSON.parse(execFileSync('npx', ['wrangler', 'd1', 'execute', 'DB', '--remote', '--env', '', ...profile, '--command', command, '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }));
+const post = (path, body, origin = base) => fetch(base + path, { method: 'POST', headers: { origin, 'content-type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(20_000) });
+let attemptedSignup = false;
+try {
+  for (const path of ['/login', '/reset-password']) assert.equal((await fetch(base + path, { signal: AbortSignal.timeout(20_000) })).status, 200, `${path} unavailable`);
+  attemptedSignup = true;
+  assert.equal((await post('/api/auth/signup', { email, password, display_name: 'Deployment verification' })).status, 201, 'Signup failed');
+  const rows = sql(`SELECT substr(password,1,20) AS prefix FROM account WHERE providerId='credential' AND userId=(SELECT id FROM "user" WHERE email='${email}')`);
+  assert.equal(rows[0].results[0]?.prefix, 'scrypt$v1$16384$8$5$', 'Unexpected password storage format');
+  const login = await post('/api/auth/login', { email, password });
+  assert.equal(login.status, 200, 'Versioned password login failed');
+  assert.equal((await login.json()).authenticated, true);
+  const cookies = login.headers.getSetCookie();
+  assert(cookies.some(value => /HttpOnly/i.test(value) && /Secure/i.test(value)), 'Missing secure session cookie');
+  const cookie = cookies.map(value => value.split(';')[0]).join('; ');
+  assert.equal((await fetch(base + '/api/me', { headers: { cookie }, signal: AbortSignal.timeout(20_000) })).status, 200, 'Authenticated session failed');
+  assert.equal((await post('/api/auth/login', { email, password: randomBytes(24).toString('hex') })).status, 400, 'Wrong password not rejected');
+  assert.equal((await post('/api/auth/login', { email, password }, 'https://untrusted.example')).status, 403, 'Foreign origin not rejected');
+  console.log('Authentication smoke test passed: versioned hash, login, session, wrong password, origin, recovery page.');
+} finally {
+  if (attemptedSignup) {
+    sql(`DELETE FROM "user" WHERE email='${email}' AND name='Deployment verification'`);
+    console.log('Disposable verification account removed.');
+  }
+}

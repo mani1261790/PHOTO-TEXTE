@@ -51,11 +51,8 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
 
-      - name: Verify dev deployment
-        run: |
-          login_status=$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' "$DEV_URL/login")
-          auth_status=$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' "$DEV_URL/api/me")
-          test "$login_status" = "200"
-          reset_status=$(curl --silent --show-error --connect-timeout 10 --max-time 30 --output /dev/null --write-out '%{http_code}' "$DEV_URL/reset-password")
-          test "$reset_status" = "200"
-          test "$auth_status" = "403"
+      - name: Verify authentication on deployment
+        run: node scripts/verify-auth-deployment.mjs
+        env:
+          AUTH_VERIFY_URL: https://photo-texte-dev.mani1261790.workers.dev
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
