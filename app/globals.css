@@ -2027,10 +2027,94 @@ button:has(> .ui-icon),
     color: var(--theme-subtle);
 }
 
-.entry-cover img {
+.deferred-photo {
+    display: grid;
+    place-items: center;
+    overflow: hidden;
+    color: var(--theme-subtle);
+}
+
+.deferred-photo img {
+    display: block;
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+
+.deferred-photo.editor-photo-preview {
+    aspect-ratio: 4 / 3;
+}
+
+.deferred-photo.editor-photo-preview img {
+    object-fit: contain;
+    min-height: 0;
+    max-height: inherit;
+}
+
+.loading-entry {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    min-height: 92px;
+    padding: 0 4px;
+    border-bottom: 1px solid var(--theme-border);
+}
+
+.loading-line,
+.loading-field {
+    display: block;
+    height: 14px;
+    max-width: 24rem;
+    border-radius: 4px;
+}
+
+.loading-line + .loading-line {
+    width: 4rem;
+    height: 10px;
+    margin-top: 10px;
+}
+
+.loading-field {
+    height: 46px;
+    max-width: none;
+    margin-top: 18px;
+    border-radius: var(--radius-control);
+    corner-shape: var(--box-corner);
+}
+
+.loading-comparison .loading-line {
+    width: 7rem;
+    height: 4px;
+    margin-top: 8px;
+}
+
+.skeleton {
+    position: relative;
+    overflow: hidden;
+    background: color-mix(in srgb, var(--theme-primary) 7%, var(--theme-bg));
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .skeleton::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(105deg, transparent 20%, rgb(255 255 255 / 75%), transparent 80%);
+        animation: loading-sweep 1.45s ease-in-out infinite;
+    }
+
+    .deferred-photo[aria-busy="false"] img {
+        animation: photo-in 180ms ease-out;
+    }
+}
+
+@keyframes loading-sweep {
+    from { transform: translateX(-100%); }
+    to { transform: translateX(100%); }
+}
+
+@keyframes photo-in {
+    from { opacity: 0; }
 }
 
 .entry-summary-copy {
@@ -2155,7 +2239,7 @@ button:has(> .ui-icon),
     text-decoration: none;
 }
 
-.entry-diff-btn[aria-pressed="true"] {
+.entry-diff-btn[aria-expanded="true"] {
     color: var(--theme-primary-pressed);
     background: var(--theme-selected);
 }
@@ -2788,7 +2872,8 @@ button:has(> .ui-icon),
         font-size: 16px;
     }
 
-    .accordion-head {
+    .accordion-head,
+    .loading-entry {
         gap: 12px;
         padding: 16px 0;
     }
@@ -2808,7 +2893,7 @@ button:has(> .ui-icon),
         grid-template-columns: minmax(0, 1fr);
     }
 
-    .entry-photo-tools :is(.entry-open-btn, .entry-diff-btn) span {
+    .entry-photo-tools .entry-open-btn span {
         display: none;
     }
 

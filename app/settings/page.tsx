@@ -6,6 +6,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api/fetcher';
 import { clearAccessToken } from '@/lib/auth/token-store';
 import { useLanguage } from '@/components/LanguageProvider';
+import { Loading } from '@/components/Loading';
 import { Icon } from '@/components/Icon';
 
 type Profile = {
@@ -76,7 +77,9 @@ export default function SettingsPage() {
   }
 
   if (!profile) {
-    return <div className="card">{t('プロフィールを読み込み中...', 'Chargement du profil...')}</div>;
+    return error ? <p className="error" role="alert">{error}</p> : (
+      <Loading layout="form" label={t('プロフィールを読み込み中', 'Chargement du profil')} />
+    );
   }
 
   return (

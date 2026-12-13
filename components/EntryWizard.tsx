@@ -7,6 +7,8 @@ import { CorrectionAnnotationEditor } from "@/components/CorrectionAnnotationEdi
 import { EntryDiffComparison } from "@/components/EntryDiffComparison";
 import { useLanguage } from "@/components/LanguageProvider";
 import { EntryProgress } from "@/components/EntryProgress";
+import { Loading } from "@/components/Loading";
+import { DeferredPhoto } from "@/components/DeferredPhoto";
 import { Icon } from "@/components/Icon";
 import { apiFetch } from "@/lib/api/fetcher";
 import { getAccessToken } from "@/lib/auth/token-store";
@@ -82,7 +84,9 @@ function PhotoPreview({
   unavailableLabel: string;
 }) {
   return photo.photo_preview_url ? (
-    <img
+    <DeferredPhoto
+      entryId={photo.entry_id}
+      unavailableLabel={unavailableLabel}
       src={photo.photo_preview_url}
       alt={`photo-${photo.position}`}
       className="editor-photo-preview"
@@ -568,7 +572,9 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   }
 
   if (!entry) {
-    return <div className="card">{t("エントリーを読み込み中...", "Chargement de l’entrée...")}</div>;
+    return error ? <p className="error" role="alert">{error}</p> : (
+      <Loading layout="form" label={t("エントリーを読み込み中", "Chargement de l’entrée")} />
+    );
   }
 
   const japaneseText = sourceLocked ? (
@@ -612,7 +618,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
             </button>
             <div className="editor-photo-position">
               {activePhoto.photo_preview_url && (
-                <img className="editor-active-thumb" src={activePhoto.photo_preview_url} alt="" />
+                <DeferredPhoto entryId={activePhoto.entry_id} className="editor-active-thumb" src={activePhoto.photo_preview_url} alt="" />
               )}
               <strong>{t(`写真 ${activePhotoIndex + 1} / ${photos.length}`, `Photo ${activePhotoIndex + 1} / ${photos.length}`)}</strong>
             </div>

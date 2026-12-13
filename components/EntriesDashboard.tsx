@@ -9,6 +9,8 @@ import { getAccessToken } from '@/lib/auth/token-store';
 import type { ReadOnlyDiff } from '@/lib/diff/read-only';
 import { EntryDiffComparison } from '@/components/EntryDiffComparison';
 import { useLanguage } from '@/components/LanguageProvider';
+import { Loading } from '@/components/Loading';
+import { DeferredPhoto } from '@/components/DeferredPhoto';
 import { Icon } from '@/components/Icon';
 
 const NEW_ENTRY_DRAFT_STORAGE_KEY = 'photo-texte:new-entry-draft:v1';
@@ -91,16 +93,41 @@ function EntryActions({ entry, deleting, onDelete }: {
   );
 }
 
-function EntryPhotoRow({ entry, photo, children }: {
+function EntryAccordion({ entry, deleting, onDelete, children }: {
+  entry: EntryItem;
+  deleting: boolean;
+  onDelete: () => void;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const inlineActions = !entry.is_local_draft && entry.entry_photos?.length === 1;
+  const actions = <EntryActions entry={entry} deleting={deleting} onDelete={onDelete} />;
+
+  return (
+    <details className="accordion-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
+      {children}
+      <div className="accordion-body">
+        {entry.entry_photos?.map((photo) => (
+          <EntryPhotoRow key={photo.id} entry={entry} photo={photo} open={open}>
+            {inlineActions && actions}
+          </EntryPhotoRow>
+        ))}
+        {!inlineActions && actions}
+      </div>
+    </details>
+  );
+}
+
+function EntryPhotoRow({ entry, photo, open, children }: {
   entry: EntryItem;
   photo: EntryItem['entry_photos'][number];
+  open: boolean;
   children?: React.ReactNode;
 }) {
   const { language } = useLanguage();
   const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
-  const [comparing, setComparing] = useState(false);
+  const [comparing, setComparing] = useState(true);
   const [diff, setDiff] = useState<ReadOnlyDiff | null>(null);
-  const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const caption = t(`写真 ${photo.position}`, `Photo ${photo.position}`);
   const entryPath = `/entries/${entry.id}`;
@@ -108,25 +135,21 @@ function EntryPhotoRow({ entry, photo, children }: {
   const exported = entry.status === 'EXPORTED';
   const openLabel = exported ? t('開く', 'Ouvrir') : t('編集', 'Modifier');
 
-  async function toggleComparison() {
-    setComparing(!comparing);
-    if (!comparing && !diff && !loading) await loadComparison();
-  }
-
-  async function loadComparison() {
-    setLoading(true);
-    setFailed(false);
-    try {
-      const result = await apiFetch<{ diff: ReadOnlyDiff }>(`/api${photoPath}/diff`);
-      setDiff(result.diff);
-    } catch {
-      setFailed(true);
-    } finally {
-      setLoading(false);
-    }
-  }
-
   const multiple = entry.entry_photos.length > 1;
+  const canCompare = open && !entry.is_local_draft && Boolean(photo.final_fr);
+  const hasChanges = diff && diff.before !== diff.after;
+  const comparisonLabel = comparing ? t('比較を隠す', 'Texte final seul') : t('比較する', 'Comparer');
+
+  useEffect(() => {
+    if (!canCompare || failed || diff) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    apiFetch<{ diff: ReadOnlyDiff }>(`/api${photoPath}/diff`, { signal })
+      .then((result) => { if (!signal.aborted) setDiff(result.diff); })
+      .catch(() => { if (!signal.aborted) setFailed(true); });
+    return () => controller.abort();
+  }, [canCompare, photoPath, failed, diff]);
+
   const tools = (multiple || children) && (
     <div className="entry-photo-tools">
       {multiple && (
@@ -144,17 +167,17 @@ function EntryPhotoRow({ entry, photo, children }: {
           ) : caption}
         </h2>
       )}
-      {!entry.is_local_draft && photo.final_fr && (
+      {hasChanges && (
         <button
           type="button"
           className="entry-diff-btn"
-          aria-label={t(`${caption}を比較`, `Comparer la photo ${photo.position}`)}
-          aria-pressed={comparing}
+          aria-label={multiple ? `${caption} · ${comparisonLabel}` : comparisonLabel}
+          aria-expanded={comparing}
           aria-controls={`copy-${entry.id}-${photo.id}`}
-          onClick={() => void toggleComparison()}
+          onClick={() => setComparing((visible) => !visible)}
         >
-          <Icon name="columns" />
-          <span>{t('比較', 'Comparer')}</span>
+          <Icon name={comparing ? 'text' : 'columns'} />
+          <span>{comparisonLabel}</span>
         </button>
       )}
       {children}
@@ -165,18 +188,18 @@ function EntryPhotoRow({ entry, photo, children }: {
     <section className="entry-photo-row" aria-label={caption}>
       {multiple && tools}
       <div className="entry-photo-copy" id={`copy-${entry.id}-${photo.id}`}>
-        {comparing && diff ? (
+        {comparing && hasChanges ? (
           <EntryDiffComparison diff={diff} />
         ) : photo.final_fr ? (
           <p className="entry-diff-text" lang="fr">{photo.final_fr}</p>
         ) : (
           <span className="status-note">{t('作成中', 'En cours')}</span>
         )}
-        {comparing && loading && <span className="status-note" role="status">{t('読み込み中…', 'Chargement…')}</span>}
+        {canCompare && !diff && !failed && <Loading layout="comparison" label={t('比較を読み込み中', 'Chargement de la comparaison')} />}
         {comparing && failed && (
           <div className="entry-diff-error" role="alert">
             {t('比較を読み込めませんでした。', 'Comparaison indisponible.')}
-            <button type="button" onClick={() => void loadComparison()}>{t('再試行', 'Réessayer')}</button>
+            <button type="button" onClick={() => setFailed(false)}>{t('再試行', 'Réessayer')}</button>
           </div>
         )}
       </div>
@@ -474,20 +497,23 @@ export function EntriesDashboard() {
 
         <div className="entry-list">
           {loading ? (
-            <p>{t('読み込み中...', 'Chargement...')}</p>
+            <Loading layout="entries" label={t('エントリーを読み込み中', 'Chargement des entrées')} />
           ) : filteredEntries.length ? (
             filteredEntries.map((entry) => {
               const cover = entry.photo_preview_url ?? entry.entry_photos?.[0]?.photo_preview_url;
-              const inlineActions = !entry.is_local_draft && entry.entry_photos?.length === 1;
-              const actions = (
-                <EntryActions entry={entry} deleting={deletingId === entry.id} onDelete={() => void deleteEntry(entry)} />
-              );
               return (
-                <details key={entry.id} className="accordion-card">
+                <EntryAccordion
+                  key={entry.id}
+                  entry={entry}
+                  deleting={deletingId === entry.id}
+                  onDelete={() => void deleteEntry(entry)}
+                >
                   <summary className="accordion-head">
-                    <span className="entry-cover" aria-hidden="true">
-                      {cover ? <img src={cover} alt="" loading="lazy" /> : <Icon name="image" />}
-                    </span>
+                    {cover ? (
+                      <DeferredPhoto src={cover} entryId={entry.id} className="entry-cover" alt="" />
+                    ) : (
+                      <span className="entry-cover" aria-hidden="true"><Icon name="image" /></span>
+                    )}
                     <div className="entry-summary-copy">
                       <strong>{entry.title_fr}</strong>
                       <div className="timeline-detail">
@@ -503,16 +529,7 @@ export function EntriesDashboard() {
                     </div>
                     <Icon name="chevron-down" className="accordion-chevron" />
                   </summary>
-
-                  <div className="accordion-body">
-                    {entry.entry_photos?.map((photo) => (
-                      <EntryPhotoRow key={photo.id} entry={entry} photo={photo}>
-                        {inlineActions && actions}
-                      </EntryPhotoRow>
-                    ))}
-                    {!inlineActions && actions}
-                  </div>
-                </details>
+                </EntryAccordion>
               );
             })
           ) : (
