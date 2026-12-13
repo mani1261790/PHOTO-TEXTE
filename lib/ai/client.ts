@@ -35,13 +35,15 @@ type OpenAIResponse = {
   };
 };
 
+const GPT_6_LUNA = 'gpt-6-luna';
+
 async function getOpenAIConfig(): Promise<OpenAIConfig | null> {
   try {
     const env = await getAppEnv();
     if (env.OPENAI_API_KEY) {
       return {
         apiKey: env.OPENAI_API_KEY,
-        model: env.OPENAI_MODEL ?? 'gpt-4o-mini'
+        model: env.OPENAI_MODEL ?? GPT_6_LUNA
       };
     }
   } catch {
@@ -52,7 +54,7 @@ async function getOpenAIConfig(): Promise<OpenAIConfig | null> {
   if (!apiKey) return null;
   return {
     apiKey,
-    model: process.env.OPENAI_MODEL ?? 'gpt-4o-mini'
+    model: process.env.OPENAI_MODEL ?? GPT_6_LUNA
   };
 }
 
@@ -75,6 +77,7 @@ async function createOpenAIResponse(
       },
       body: JSON.stringify({
         model: config.model,
+        reasoning: config.model === GPT_6_LUNA ? { effort: 'none' } : undefined,
         store: false,
         input: [
           { role: 'system', content: system },
