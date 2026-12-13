@@ -41,7 +41,7 @@
   ],
   "vars": {
     "BETTER_AUTH_URL": "https://phototexte.noema-learn.uk",
-    "OPENAI_MODEL": "gpt-4o-mini",
+    "OPENAI_MODEL": "gpt-6-luna",
     "PHOTO_BUCKET": "photos",
     "EXPORT_BUCKET": "exports",
     "AUTH_EMAIL_FROM": "no-reply@noema-learn.uk"
@@ -74,7 +74,7 @@
       ],
       "vars": {
         "BETTER_AUTH_URL": "https://photo-texte-dev.mani1261790.workers.dev",
-        "OPENAI_MODEL": "gpt-4o-mini",
+        "OPENAI_MODEL": "gpt-6-luna",
         "PHOTO_BUCKET": "photos",
         "EXPORT_BUCKET": "exports"
       },

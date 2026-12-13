@@ -32,7 +32,7 @@ D1にはSupabaseのRLSがないため、`lib/cloudflare/client.ts` が全ユー�
 ```env
 APP_MASTER_KEY_B64=
 OPENAI_API_KEY=
-OPENAI_MODEL=gpt-4o-mini
+OPENAI_MODEL=gpt-6-luna
 BETTER_AUTH_SECRET=
 STORAGE_SIGNING_SECRET=
 PHOTO_BUCKET=photos
