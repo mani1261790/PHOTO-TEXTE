@@ -53,7 +53,49 @@ type EntryItem = {
   is_local_draft?: boolean;
 };
 
-function EntryPhotoRow({ entry, photo }: { entry: EntryItem; photo: EntryItem['entry_photos'][number] }) {
+function EntryActions({ entry, deleting, onDelete }: {
+  entry: EntryItem;
+  deleting: boolean;
+  onDelete: () => void;
+}) {
+  const { language } = useLanguage();
+  const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
+  const exported = entry.status === 'EXPORTED';
+  const label = entry.is_local_draft || !entry.entry_photos?.length
+    ? t('編集を続ける', 'Reprendre')
+    : exported ? t('開く', 'Ouvrir') : t('編集', 'Modifier');
+  const singlePhoto = entry.entry_photos?.length === 1 ? entry.entry_photos[0] : null;
+  const href = entry.is_local_draft ? '/entries/new' : {
+    pathname: `/entries/${entry.id}`,
+    query: singlePhoto ? { photo: singlePhoto.id } : undefined,
+  };
+
+  return (
+    <div className="entry-actions">
+      <Link href={href} className="entry-open-btn" aria-label={label} title={label}>
+        <Icon name={exported ? 'arrow-right' : 'edit'} />
+        <span>{label}</span>
+      </Link>
+      <button
+        type="button"
+        className="entry-delete"
+        onClick={onDelete}
+        disabled={deleting}
+        aria-label={t('このエントリーを削除', 'Supprimer cette entrée')}
+        title={t('このエントリーを削除', 'Supprimer cette entrée')}
+      >
+        <Icon name="trash" />
+        <span>{t('削除', 'Supprimer')}</span>
+      </button>
+    </div>
+  );
+}
+
+function EntryPhotoRow({ entry, photo, children }: {
+  entry: EntryItem;
+  photo: EntryItem['entry_photos'][number];
+  children?: React.ReactNode;
+}) {
   const { language } = useLanguage();
   const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
   const [comparing, setComparing] = useState(false);
@@ -94,33 +136,33 @@ function EntryPhotoRow({ entry, photo }: { entry: EntryItem; photo: EntryItem['e
         </div>
       )}
       <div className="entry-photo-tools">
-        <h2>{caption}</h2>
-        {!entry.is_local_draft && (
-          <>
-            {photo.final_fr && (
-              <button
-                type="button"
-                className="entry-diff-btn"
-                aria-label={t(`${caption}を比較`, `Comparer la photo ${photo.position}`)}
-                aria-pressed={comparing}
-                aria-controls={`copy-${entry.id}-${photo.id}`}
-                onClick={() => void toggleComparison()}
-              >
-                <Icon name="columns" />
-                {t('比較', 'Comparer')}
-              </button>
-            )}
+        <h2>
+          {!entry.is_local_draft && entry.entry_photos.length > 1 ? (
             <Link
               href={{ pathname: entryPath, query: { photo: photo.id } }}
-              className="entry-open-btn"
+              className="entry-photo-link"
               aria-label={t(`${caption}を${openLabel}`, `${openLabel} la photo ${photo.position}`)}
               title={openLabel}
             >
-              <Icon name={exported ? 'arrow-right' : 'edit'} />
-              <span>{openLabel}</span>
+              {caption}
+              <Icon name={exported ? 'arrow-right' : 'edit'} width="15" height="15" />
             </Link>
-          </>
+          ) : caption}
+        </h2>
+        {!entry.is_local_draft && photo.final_fr && (
+          <button
+            type="button"
+            className="entry-diff-btn"
+            aria-label={t(`${caption}を比較`, `Comparer la photo ${photo.position}`)}
+            aria-pressed={comparing}
+            aria-controls={`copy-${entry.id}-${photo.id}`}
+            onClick={() => void toggleComparison()}
+          >
+            <Icon name="columns" />
+            <span>{t('比較', 'Comparer')}</span>
+          </button>
         )}
+        {children}
       </div>
       <div className="entry-photo-copy" id={`copy-${entry.id}-${photo.id}`}>
         {comparing && diff ? (
@@ -433,51 +475,44 @@ export function EntriesDashboard() {
           {loading ? (
             <p>{t('読み込み中...', 'Chargement...')}</p>
           ) : filteredEntries.length ? (
-            filteredEntries.map((entry) => (
-              <details key={entry.id} className="accordion-card">
-                <summary className="accordion-head">
-                  <span className="entry-cover" aria-hidden="true">
-                    {entry.photo_preview_url ? <img src={entry.photo_preview_url} alt="" loading="lazy" /> : <Icon name="image" />}
-                  </span>
-                  <div className="entry-summary-copy">
-                    <strong>{entry.title_fr}</strong>
-                    <div className="timeline-detail">
-                      <time dateTime={entry.updated_at} title={new Date(entry.updated_at).toLocaleString(language === 'fr' ? 'fr-FR' : 'ja-JP')}>
-                        {formatUpdatedAt(entry.updated_at)}
-                      </time>
-                    </div>
-                    {entry.is_local_draft ? (
+            filteredEntries.map((entry) => {
+              const inlineActions = !entry.is_local_draft && entry.entry_photos?.length === 1;
+              const actions = (
+                <EntryActions entry={entry} deleting={deletingId === entry.id} onDelete={() => void deleteEntry(entry)} />
+              );
+              return (
+                <details key={entry.id} className="accordion-card">
+                  <summary className="accordion-head">
+                    <span className="entry-cover" aria-hidden="true">
+                      {entry.photo_preview_url ? <img src={entry.photo_preview_url} alt="" loading="lazy" /> : <Icon name="image" />}
+                    </span>
+                    <div className="entry-summary-copy">
+                      <strong>{entry.title_fr}</strong>
                       <div className="timeline-detail">
-                        {t('この端末の下書き', 'Brouillon local (cet appareil)')}
+                        <time dateTime={entry.updated_at} title={new Date(entry.updated_at).toLocaleString(language === 'fr' ? 'fr-FR' : 'ja-JP')}>
+                          {formatUpdatedAt(entry.updated_at)}
+                        </time>
                       </div>
-                    ) : null}
-                  </div>
-                  <Icon name="chevron-down" className="accordion-chevron" />
-                </summary>
+                      {entry.is_local_draft ? (
+                        <div className="timeline-detail">
+                          {t('この端末の下書き', 'Brouillon local (cet appareil)')}
+                        </div>
+                      ) : null}
+                    </div>
+                    <Icon name="chevron-down" className="accordion-chevron" />
+                  </summary>
 
-                <div className="accordion-body">
-                  <button
-                    type="button"
-                    className="entry-delete-icon"
-                    onClick={() => void deleteEntry(entry)}
-                    disabled={deletingId === entry.id}
-                    aria-label={t('このエントリーを削除', 'Supprimer cette entrée')}
-                    title={t('このエントリーを削除', 'Supprimer cette entrée')}
-                  >
-                    <Icon name="trash" />
-                  </button>
-                  {entry.entry_photos?.map((photo) => (
-                    <EntryPhotoRow key={photo.id} entry={entry} photo={photo} />
-                  ))}
-                  {entry.is_local_draft || !entry.entry_photos?.length ? (
-                    <Link href={entry.is_local_draft ? '/entries/new' : `/entries/${entry.id}`} className="entry-open-btn">
-                      <Icon name="edit" />
-                      {t('編集を続ける', 'Reprendre')}
-                    </Link>
-                  ) : null}
-                </div>
-              </details>
-            ))
+                  <div className="accordion-body">
+                    {entry.entry_photos?.map((photo) => (
+                      <EntryPhotoRow key={photo.id} entry={entry} photo={photo}>
+                        {inlineActions && actions}
+                      </EntryPhotoRow>
+                    ))}
+                    {!inlineActions && actions}
+                  </div>
+                </details>
+              );
+            })
           ) : (
             <p className="empty-state">
               <Icon name={orderedEntries.length ? 'search' : 'image'} />

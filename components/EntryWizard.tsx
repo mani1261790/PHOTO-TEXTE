@@ -6,11 +6,12 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { CorrectionAnnotationEditor } from "@/components/CorrectionAnnotationEditor";
 import { EntryDiffComparison } from "@/components/EntryDiffComparison";
 import { useLanguage } from "@/components/LanguageProvider";
-import { EntryProgress, type EditorStep } from "@/components/EntryProgress";
+import { EntryProgress } from "@/components/EntryProgress";
 import { Icon } from "@/components/Icon";
 import { apiFetch } from "@/lib/api/fetcher";
 import { getAccessToken } from "@/lib/auth/token-store";
 import { computeReadOnlyDiff } from "@/lib/diff/read-only";
+import { editStep, visitStep, type EditorStep, type PhotoProgress } from "@/lib/entries/editor-progress";
 import {
   CorrectionAnnotations,
   emptyCorrectionAnnotations,
@@ -99,7 +100,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   const [entry, setEntry] = useState<Entry | null>(null);
   const [photos, setPhotos] = useState<EntryPhoto[]>([]);
   const [activePhotoId, setActivePhotoId] = useState<string | null>(initialPhotoId ?? null);
-  const [stepByPhotoId, setStepByPhotoId] = useState<Record<string, EditorStep>>({});
+  const [progressByPhotoId, setProgressByPhotoId] = useState<Record<string, PhotoProgress>>({});
   const [jpIntentDraftByPhotoId, setJpIntentDraftByPhotoId] = useState<Record<string, string>>({});
   const [finalDraftByPhotoId, setFinalDraftByPhotoId] = useState<Record<string, string>>({});
   const [generatedFinalByPhotoId, setGeneratedFinalByPhotoId] = useState<Record<string, string>>({});
@@ -138,9 +139,11 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
     () => (activePhoto ? photos.findIndex((photo) => photo.id === activePhoto.id) : -1),
     [activePhoto, photos],
   );
-  const activeStep = activePhoto
-    ? (stepByPhotoId[activePhoto.id] ?? deriveEditorStep(activePhoto))
-    : "draft";
+  const initialStep = activePhoto ? deriveEditorStep(activePhoto) : "draft";
+  const activeProgress = (activePhoto && progressByPhotoId[activePhoto.id]) ?? {
+    current: initialStep, reached: initialStep,
+  };
+  const activeStep = activeProgress.current;
 
   const activeJpIntentDraft = activePhoto
     ? (jpIntentDraftByPhotoId[activePhoto.id] ?? activePhoto.jp_auto ?? "")
@@ -171,6 +174,10 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
     !isExportReady(photo) || !annotationUnlockedByPhotoId[photo.id] || hasUnsavedFinal(photo),
   );
   const showExportCard = photos.length > 0 && !pendingPhoto;
+  const canResumeSubmit = showExportCard && !Object.values(annotationDirtyByPhotoId).some(Boolean) && !memoPendingSave;
+  const reachedStep = activeProgress.reached === "submit" && !canResumeSubmit && activeStep !== "submit"
+    ? "annotations"
+    : activeProgress.reached;
   const changingStep = busy || finalSavingId !== null || annotationSavingId !== null;
   const hasFinalText = photos.some((photo) => Boolean(photo.final_fr?.trim()));
 
@@ -269,7 +276,18 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
 
   function setActiveStep(next: EditorStep) {
     if (!activePhoto) return;
-    setStepByPhotoId((current) => ({ ...current, [activePhoto.id]: next }));
+    setProgressByPhotoId((current) => ({
+      ...current,
+      [activePhoto.id]: visitStep(current[activePhoto.id] ?? activeProgress, next),
+    }));
+  }
+
+  function markStepEdited() {
+    if (!activePhoto || activeStep === activeProgress.reached) return;
+    setProgressByPhotoId((current) => ({
+      ...current,
+      [activePhoto.id]: editStep(activeProgress),
+    }));
   }
 
   function goToPhoto(index: number) {
@@ -337,7 +355,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
         ...current,
         [updated.id]: updated.jp_auto ?? "",
       }));
-      setStepByPhotoId((current) => ({ ...current, [updated.id]: "jp_edit" }));
+      setActiveStep("jp_edit");
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -372,7 +390,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       }));
       setAnnotationDirtyByPhotoId((current) => ({ ...current, [updated.id]: false }));
       setAnnotationUnlockedByPhotoId((current) => ({ ...current, [updated.id]: false }));
-      setStepByPhotoId((current) => ({ ...current, [updated.id]: "final" }));
+      setActiveStep("final");
       hintRequestedRef.current = entry?.id ?? id;
       void requestHints();
     } catch (err) {
@@ -411,7 +429,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       setAnnotationDirtyByPhotoId((current) => ({ ...current, [updated.id]: false }));
       setAnnotationSavedId(null);
       setAnnotationUnlockedByPhotoId((current) => ({ ...current, [updated.id]: true }));
-      setStepByPhotoId((current) => ({ ...current, [updated.id]: "annotations" }));
+      setActiveStep("annotations");
       hintRequestedRef.current = entry?.id ?? id;
       void requestHints();
     } catch (err) {
@@ -422,6 +440,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   }
 
   function updateAnnotations(photoId: string, next: CorrectionAnnotations) {
+    markStepEdited();
     setAnnotationsByPhotoId((current) => ({ ...current, [photoId]: next }));
     setAnnotationDirtyByPhotoId((current) => ({ ...current, [photoId]: true }));
     setAnnotationSavedId(null);
@@ -462,7 +481,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       setActivePhotoId(pendingPhoto.id);
       return;
     }
-    setStepByPhotoId((current) => ({ ...current, [photoId]: "submit" }));
+    setActiveStep("submit");
   }
 
   async function requestHints() {
@@ -562,6 +581,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       readOnly={busy}
       onChange={(event) => {
         const text = event.target.value;
+        markStepEdited();
         setJpIntentDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: text }));
       }}
     />
@@ -572,7 +592,8 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       <EntryProgress
         title={entry.title_fr || "PHOTO-TEXTE"}
         current={activeStep}
-        onBack={setActiveStep}
+        onNavigate={setActiveStep}
+        reached={reachedStep}
         busy={changingStep}
       />
 
@@ -630,7 +651,10 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                   <input
                     value={entry.title_fr}
                     readOnly={!isDraftEditable(entry.status)}
-                    onChange={(event) => setEntry({ ...entry, title_fr: event.target.value })}
+                    onChange={(event) => {
+                      markStepEdited();
+                      setEntry({ ...entry, title_fr: event.target.value });
+                    }}
                     onBlur={() => { if (isDraftEditable(entry.status)) void updateEntryTitle(entry.title_fr); }}
                     maxLength={200}
                   />
@@ -642,6 +666,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                     value={activePhoto.draft_fr}
                     onChange={(event) => {
                       const value = event.target.value;
+                      markStepEdited();
                       setPhotos((current) =>
                         current.map((photo) =>
                           photo.id === activePhoto.id ? { ...photo, draft_fr: value, jp_auto: null } : photo,
@@ -694,10 +719,13 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                     <button
                       type="button"
                       className="btn-secondary"
-                      onClick={() => setJpIntentDraftByPhotoId((current) => ({
-                        ...current,
-                        [activePhoto.id]: activePhoto.jp_auto ?? "",
-                      }))}
+                      onClick={() => {
+                        markStepEdited();
+                        setJpIntentDraftByPhotoId((current) => ({
+                          ...current,
+                          [activePhoto.id]: activePhoto.jp_auto ?? "",
+                        }));
+                      }}
                     >
                       <Icon name="undo" />
                       {t("最初の訳に戻す", "Rétablir la traduction")}
@@ -742,9 +770,10 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                 key={activePhoto.id}
                 diff={activeDiff}
                 saving={finalSavingId === activePhoto.id}
-                onChange={activePhoto.status === "EXPORTED" ? undefined : (value) =>
-                  setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: value }))
-                }
+                onChange={activePhoto.status === "EXPORTED" ? undefined : (value) => {
+                  markStepEdited();
+                  setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: value }));
+                }}
               />
               {activePhoto.status === "EXPORTED" ? (
                 <p className="field-meta">{t("出力済みのため編集できません。", "Texte en lecture seule après export.")}</p>
@@ -758,7 +787,10 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                   <button
                     type="button"
                     className="editor-undo"
-                    onClick={() => setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: activeGeneratedFinal }))}
+                    onClick={() => {
+                      markStepEdited();
+                      setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: activeGeneratedFinal }));
+                    }}
                     disabled={finalSavingId !== null}
                     aria-label={t("元に戻す", "Rétablir la version générée")}
                     title={t("元に戻す", "Rétablir la version générée")}
@@ -826,6 +858,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                     rows={8}
                     value={memoDraft}
                     onChange={(event) => {
+                      markStepEdited();
                       setMemoDraft(event.target.value);
                       setMemoDraftTouched(true);
                       setMemoPendingSave(true);
