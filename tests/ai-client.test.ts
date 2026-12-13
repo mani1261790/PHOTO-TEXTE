@@ -22,6 +22,7 @@ describe('OpenAI Responses configuration', () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.resetAllMocks();
@@ -59,5 +60,18 @@ describe('OpenAI Responses configuration', () => {
     await translateFrToJa('Bonjour.');
     expect(requests[0].model).toBe('gpt-4o-mini');
     expect(requests[0]).not.toHaveProperty('reasoning');
+  });
+
+  it.each([
+    ['credit_balance_exhausted', 'credit_balance_exhausted'],
+    ['untrusted response text', 'unknown_error']
+  ])('only logs the status and a safe provider error code for %s', async (code, expected) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', async () => Response.json({
+      error: { code, message: 'Sensitive provider message' }
+    }, { status: 429 }));
+
+    await expect(translateFrToJa('Texte privé')).rejects.toThrow('OpenAI request failed');
+    expect(warn.mock.calls).toEqual([['openai_request_failed', 429, expected]]);
   });
 });
