@@ -6,6 +6,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { apiFetch } from '@/lib/api/fetcher';
 import { clearAccessToken } from '@/lib/auth/token-store';
 import { useLanguage } from '@/components/LanguageProvider';
+import { Icon } from '@/components/Icon';
 
 type Profile = {
   email: string;
@@ -80,16 +81,10 @@ export default function SettingsPage() {
 
   return (
     <div className="page-stack">
-      <div className="card panel-highlight">
+      <header className="page-heading">
         <h1>{t('設定', 'Paramètres')}</h1>
-        <p>
-          {t(
-            '最終フランス語の出力品質に影響する項目です。最初にここを設定してください。',
-            'Ces options influencent la qualité du français final. Commencez par les régler.'
-          )}
-        </p>
-      </div>
-      <div className="card form-card">
+      </header>
+      <div className="card form-card settings-form">
         <form onSubmit={onSubmit}>
           <label>
             {t('メールアドレス', 'Adresse e-mail')}
@@ -99,9 +94,6 @@ export default function SettingsPage() {
               onChange={(e) => setProfile({ ...profile, email: e.target.value })}
               required
             />
-            <span className="field-meta">
-              {t('ログインに使用するメールです。', 'Utilisée pour vous connecter.')}
-            </span>
           </label>
           <label>
             {t('表示名', 'Nom affiché')}
@@ -110,7 +102,7 @@ export default function SettingsPage() {
               onChange={(e) => setProfile({ ...profile, display_name: e.target.value || null })}
             />
             <span className="field-meta">
-              {t('任意。提出資料に表示されます。', 'Optionnel. Affiché sur les documents remis.')}
+              {t('提出資料に表示されます（任意）。', 'Sur les documents remis (facultatif).')}
             </span>
           </label>
           <label>
@@ -126,9 +118,6 @@ export default function SettingsPage() {
               <option value="neutral">{t('中性', 'Neutre')}</option>
               <option value="auto">{t('自動', 'Auto')}</option>
             </select>
-            <span className="field-meta">
-              {t('指定しない場合は「自動」がおすすめです。', 'Choisissez “Auto” si vous hésitez.')}
-            </span>
           </label>
           <label>
             {t('CEFRレベル', 'Niveau CECR')}
@@ -138,19 +127,20 @@ export default function SettingsPage() {
                 setProfile({ ...profile, cefr_level: e.target.value as Profile['cefr_level'] })
               }
             >
-              <option>A1</option>
-              <option>A2</option>
-              <option>B1</option>
-              <option>B2</option>
-              <option>C1</option>
-              <option>C2</option>
+              <option value="A1">{t('A1 · 入門', 'A1 · Découverte')}</option>
+              <option value="A2">{t('A2 · 初級', 'A2 · Élémentaire')}</option>
+              <option value="B1">{t('B1 · 中級', 'B1 · Intermédiaire')}</option>
+              <option value="B2">{t('B2 · 中上級', 'B2 · Avancé')}</option>
+              <option value="C1">{t('C1 · 上級', 'C1 · Autonome')}</option>
+              <option value="C2">{t('C2 · 熟達', 'C2 · Maîtrise')}</option>
             </select>
             <span className="field-meta">
-              {t('学習中の目標レベルを選択してください。', 'Choisissez votre niveau cible.')}
+              {t('このレベルに合わせて文章を整えます。', 'Le texte est adapté à ce niveau.')}
             </span>
           </label>
           <button type="submit" disabled={saving}>
-            {saving ? t('保存中...', 'Enregistrement...') : t('設定を保存', 'Enregistrer')}
+            <Icon name="check" />
+            {saving ? t('保存中...', 'Enregistrement...') : t('保存', 'Enregistrer')}
           </button>
         </form>
         <p className="danger-zone">

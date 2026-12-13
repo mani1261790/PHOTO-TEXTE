@@ -1,10 +1,12 @@
 import { EntryWizard } from '@/components/EntryWizard';
 
 export default async function EntryPage({
-  params
+  params,
+  searchParams
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ photo?: string | string[] }>;
 }) {
-  const { id } = await params;
-  return <EntryWizard id={id} />;
+  const [{ id }, { photo }] = await Promise.all([params, searchParams]);
+  return <EntryWizard id={id} initialPhotoId={typeof photo === 'string' ? photo : undefined} />;
 }

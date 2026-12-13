@@ -6,9 +6,10 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { apiFetch } from '@/lib/api/fetcher';
 import { getAccessToken } from '@/lib/auth/token-store';
-import { DiffToken } from '@/lib/diff/read-only';
+import type { ReadOnlyDiff } from '@/lib/diff/read-only';
 import { EntryDiffComparison } from '@/components/EntryDiffComparison';
 import { useLanguage } from '@/components/LanguageProvider';
+import { Icon } from '@/components/Icon';
 
 const NEW_ENTRY_DRAFT_STORAGE_KEY = 'photo-texte:new-entry-draft:v1';
 const NEW_ENTRY_DRAFT_DB = 'photo-texte-drafts';
@@ -52,11 +53,94 @@ type EntryItem = {
   is_local_draft?: boolean;
 };
 
-type PhotoDiffResponse = {
-  diff: {
-    tokens: DiffToken[];
-  };
-};
+function EntryPhotoRow({ entry, photo }: { entry: EntryItem; photo: EntryItem['entry_photos'][number] }) {
+  const { language } = useLanguage();
+  const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
+  const [comparing, setComparing] = useState(false);
+  const [diff, setDiff] = useState<ReadOnlyDiff | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const caption = t(`写真 ${photo.position}`, `Photo ${photo.position}`);
+  const entryPath = `/entries/${entry.id}`;
+  const photoPath = photo.id === entry.id ? entryPath : `${entryPath}/photos/${photo.id}`;
+  const exported = entry.status === 'EXPORTED';
+  const openLabel = exported ? t('開く', 'Ouvrir') : t('編集', 'Modifier');
+
+  async function toggleComparison() {
+    setComparing(!comparing);
+    if (!comparing && !diff && !loading) await loadComparison();
+  }
+
+  async function loadComparison() {
+    setLoading(true);
+    setFailed(false);
+    try {
+      const result = await apiFetch<{ diff: ReadOnlyDiff }>(`/api${photoPath}/diff`);
+      setDiff(result.diff);
+    } catch {
+      setFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <section className="entry-photo-row" aria-label={caption}>
+      {photo.photo_preview_url ? (
+        <img src={photo.photo_preview_url} alt="" className="entry-thumb" loading="lazy" />
+      ) : (
+        <div className="entry-thumb entry-thumb-empty" role="img" aria-label={t('写真なし', 'Pas de photo')}>
+          <Icon name="image" />
+        </div>
+      )}
+      <div className="entry-photo-tools">
+        <h2>{caption}</h2>
+        {!entry.is_local_draft && (
+          <>
+            {photo.final_fr && (
+              <button
+                type="button"
+                className="entry-diff-btn"
+                aria-label={t(`${caption}を比較`, `Comparer la photo ${photo.position}`)}
+                aria-pressed={comparing}
+                aria-controls={`copy-${entry.id}-${photo.id}`}
+                onClick={() => void toggleComparison()}
+              >
+                <Icon name="columns" />
+                {t('比較', 'Comparer')}
+              </button>
+            )}
+            <Link
+              href={{ pathname: entryPath, query: { photo: photo.id } }}
+              className="entry-open-btn"
+              aria-label={t(`${caption}を${openLabel}`, `${openLabel} la photo ${photo.position}`)}
+              title={openLabel}
+            >
+              <Icon name={exported ? 'arrow-right' : 'edit'} />
+              <span>{openLabel}</span>
+            </Link>
+          </>
+        )}
+      </div>
+      <div className="entry-photo-copy" id={`copy-${entry.id}-${photo.id}`}>
+        {comparing && diff ? (
+          <EntryDiffComparison diff={diff} />
+        ) : photo.final_fr ? (
+          <p className="entry-diff-text" lang="fr">{photo.final_fr}</p>
+        ) : (
+          <span className="status-note">{t('作成中', 'En cours')}</span>
+        )}
+        {comparing && loading && <span className="status-note" role="status">{t('読み込み中…', 'Chargement…')}</span>}
+        {comparing && failed && (
+          <div className="entry-diff-error" role="alert">
+            {t('比較を読み込めませんでした。', 'Comparaison indisponible.')}
+            <button type="button" onClick={() => void loadComparison()}>{t('再試行', 'Réessayer')}</button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
 
 function openDraftDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -112,10 +196,6 @@ export function EntriesDashboard() {
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [localDraft, setLocalDraft] = useState<EntryItem | null>(null);
-  const [openDiffByPhotoKey, setOpenDiffByPhotoKey] = useState<Record<string, boolean>>({});
-  const [diffByPhotoKey, setDiffByPhotoKey] = useState<Record<string, DiffToken[]>>({});
-  const [diffLoadingPhotoKey, setDiffLoadingPhotoKey] = useState<string | null>(null);
-  const [diffErrorByPhotoKey, setDiffErrorByPhotoKey] = useState<Record<string, string>>({});
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<(typeof statusOptions)[number]['value']>('ALL');
   const [loading, setLoading] = useState(true);
@@ -284,40 +364,6 @@ export function EntriesDashboard() {
     }
   }
 
-  async function togglePhotoDiff(entry: EntryItem, photoId: string) {
-    if (entry.is_local_draft) return;
-    const key = `${entry.id}:${photoId}`;
-    const currentlyOpen = Boolean(openDiffByPhotoKey[key]);
-    if (currentlyOpen) {
-      setOpenDiffByPhotoKey((prev) => ({ ...prev, [key]: false }));
-      return;
-    }
-
-    setOpenDiffByPhotoKey((prev) => ({ ...prev, [key]: true }));
-    if (diffByPhotoKey[key]) return;
-
-    setDiffLoadingPhotoKey(key);
-    setDiffErrorByPhotoKey((prev) => {
-      const next = { ...prev };
-      delete next[key];
-      return next;
-    });
-
-    try {
-      const res = await apiFetch<PhotoDiffResponse>(
-        `/api/entries/${entry.id}/photos/${photoId}/diff`
-      );
-      setDiffByPhotoKey((prev) => ({ ...prev, [key]: res.diff.tokens ?? [] }));
-    } catch (err) {
-      setDiffErrorByPhotoKey((prev) => ({
-        ...prev,
-        [key]: (err as Error).message
-      }));
-    } finally {
-      setDiffLoadingPhotoKey((current) => (current === key ? null : current));
-    }
-  }
-
   function formatUpdatedAt(value: string) {
     const date = new Date(value);
     const diffMs = Date.now() - date.getTime();
@@ -339,34 +385,31 @@ export function EntriesDashboard() {
 
   return (
     <div className="page-stack">
-      <div className="card panel-highlight">
-        <div className="section-head entries-head">
-          <h1>{t('エントリー一覧', 'Entrées')}</h1>
-          <span className="badge">{t(`全 ${orderedEntries.length} 件`, `Total ${orderedEntries.length}`)}</span>
-        </div>
-      </div>
-
-      <Link href="/entries/new" className="fab-add" aria-label={t('新規エントリー作成', 'Nouvelle entrée')}>
-        <span className="fab-add-icon" aria-hidden>
-          ＋
-        </span>
-        <span className="fab-add-text">{t('新規', 'Nouveau')}</span>
-      </Link>
+      <header className="page-heading entries-head">
+        <h1>{t('エントリー', 'Entrées')}</h1>
+        <Link href="/entries/new" className="btn-link-primary" aria-label={t('新規エントリー作成', 'Nouvelle entrée')}>
+          <Icon name="plus" />
+          {t('新規', 'Nouveau')}
+        </Link>
+      </header>
 
       {error ? <p className="error">{error}</p> : null}
 
-      <div className="card entries-list-shell">
+      <div className="entries-list-shell">
         <div className="list-toolbar">
-          <label>
-            {t('検索', 'Recherche')}
+          <label className="icon-field">
+            <Icon name="search" />
+            <span className="visually-hidden">{t('検索', 'Recherche')}</span>
             <input
+              type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('タイトルや最終文で検索', 'Titre ou texte final')}
+              placeholder={t('エントリーを検索', 'Rechercher une entrée')}
             />
           </label>
-          <label>
-            {t('ステータス', 'Statut')}
+          <label className="icon-field status-filter">
+            <Icon name="filter" />
+            <span className="visually-hidden">{t('ステータス', 'Statut')}</span>
             <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
               {statusOptions.map((option) => (
                 <option key={option.value} value={option.value}>
@@ -377,18 +420,31 @@ export function EntriesDashboard() {
           </label>
         </div>
 
+        {query || statusFilter !== 'ALL' ? (
+          <div className="filter-summary" role="status">
+            <span>{t(`${filteredEntries.length} 件`, `${filteredEntries.length} résultat(s)`)}</span>
+            <button type="button" onClick={() => { setQuery(''); setStatusFilter('ALL'); }}>
+              {t('クリア', 'Effacer')}
+            </button>
+          </div>
+        ) : null}
+
         <div className="entry-list">
           {loading ? (
             <p>{t('読み込み中...', 'Chargement...')}</p>
           ) : filteredEntries.length ? (
             filteredEntries.map((entry) => (
-              <details key={entry.id} className="card accordion-card">
+              <details key={entry.id} className="accordion-card">
                 <summary className="accordion-head">
-                  <div>
+                  <span className="entry-cover" aria-hidden="true">
+                    {entry.photo_preview_url ? <img src={entry.photo_preview_url} alt="" loading="lazy" /> : <Icon name="image" />}
+                  </span>
+                  <div className="entry-summary-copy">
                     <strong>{entry.title_fr}</strong>
                     <div className="timeline-detail">
-                      {t('更新', 'Mis à jour')}:{' '}
-                      {formatUpdatedAt(entry.updated_at)}（{new Date(entry.updated_at).toLocaleString()}）
+                      <time dateTime={entry.updated_at} title={new Date(entry.updated_at).toLocaleString(language === 'fr' ? 'fr-FR' : 'ja-JP')}>
+                        {formatUpdatedAt(entry.updated_at)}
+                      </time>
                     </div>
                     {entry.is_local_draft ? (
                       <div className="timeline-detail">
@@ -396,115 +452,39 @@ export function EntriesDashboard() {
                       </div>
                     ) : null}
                   </div>
+                  <Icon name="chevron-down" className="accordion-chevron" />
                 </summary>
 
                 <div className="accordion-body">
-                  <div>
-                    <h4>{t('写真と文章', 'Photos & textes')}</h4>
-                    <div className="entry-photo-strip">
-                      {entry.entry_photos?.length ? (
-                        entry.entry_photos.map((photo) => (
-                          <div key={photo.id} className="entry-photo-card">
-                            <div className="entry-photo-media">
-                              {photo.photo_preview_url ? (
-                                <img
-                                  src={photo.photo_preview_url}
-                                  alt={`${entry.title_fr} ${photo.position}`}
-                                  className="entry-thumb"
-                                  loading="lazy"
-                                />
-                              ) : (
-                                <div className="entry-thumb entry-thumb-empty">
-                                  {t('写真なし', 'Pas de photo')}
-                                </div>
-                              )}
-                              <span className="badge">
-                                {t('写真', 'Photo')} {photo.position}
-                              </span>
-                            </div>
-                            <p className="entry-photo-text entry-photo-copy">
-                              {photo.final_fr ??
-                                t(
-                                  'まだ最終文は生成されていません。',
-                                  'Le texte final n’est pas prêt.'
-                                )}
-                            </p>
-                            {!entry.is_local_draft ? (
-                              <div className="entry-photo-tools">
-                                <button
-                                  type="button"
-                                  className="entry-diff-btn"
-                                  onClick={() => void togglePhotoDiff(entry, photo.id)}
-                                >
-                                  <svg className="icon-diff" viewBox="0 0 24 24" aria-hidden="true">
-                                    <path
-                                      d="M5 4h14v2H5V4zm0 7h6v2H5v-2zm0 7h14v2H5v-2zm10-8 4 3-4 3v-2h-3v-2h3v-2z"
-                                      fill="currentColor"
-                                    />
-                                  </svg>
-                                  <span>
-                                    {openDiffByPhotoKey[`${entry.id}:${photo.id}`]
-                                      ? t('差分を隠す', 'Masquer le diff')
-                                      : t('差分を表示', 'Afficher le diff')}
-                                  </span>
-                                </button>
-                              </div>
-                            ) : null}
-                            {openDiffByPhotoKey[`${entry.id}:${photo.id}`] ? (
-                              <div className="entry-photo-diff">
-                                {diffLoadingPhotoKey === `${entry.id}:${photo.id}` ? (
-                                  <p className="badge">{t('差分を読み込み中…', 'Chargement du diff…')}</p>
-                                ) : diffErrorByPhotoKey[`${entry.id}:${photo.id}`] ? (
-                                  <p className="badge">{t('差分の取得に失敗しました。', 'Échec du chargement du diff.')}</p>
-                                ) : (
-                                  <EntryDiffComparison
-                                    tokens={diffByPhotoKey[`${entry.id}:${photo.id}`] ?? []}
-                                  />
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
-                        ))
-                      ) : (
-                        <p className="timeline-detail">
-                          {t('写真がありません。', 'Aucune photo.')}
-                        </p>
-                      )}
-                    </div>
-                    <div className="entry-actions">
-                      <Link href={entry.is_local_draft ? '/entries/new' : `/entries/${entry.id}`} className="entry-open-btn">
-                        {t('このエントリーを開く', 'Ouvrir cette entrée')}
-                      </Link>
-                      <button
-                        type="button"
-                        className="entry-delete-icon"
-                        onClick={() => void deleteEntry(entry)}
-                        disabled={deletingId === entry.id}
-                        aria-label={t('このエントリーを削除', 'Supprimer cette entrée')}
-                        title={t('このエントリーを削除', 'Supprimer cette entrée')}
-                      >
-                        {deletingId === entry.id ? (
-                          t('…', '…')
-                        ) : (
-                          <svg
-                            className="icon-trash"
-                            viewBox="0 0 24 24"
-                            aria-hidden="true"
-                          >
-                            <path
-                              d="M9 3h6l1 2h4v2H4V5h4l1-2zm1 6h2v9h-2V9zm4 0h2v9h-2V9zM7 9h2v9H7V9z"
-                              fill="currentColor"
-                            />
-                          </svg>
-                        )}
-                      </button>
-                    </div>
-                  </div>
+                  <button
+                    type="button"
+                    className="entry-delete-icon"
+                    onClick={() => void deleteEntry(entry)}
+                    disabled={deletingId === entry.id}
+                    aria-label={t('このエントリーを削除', 'Supprimer cette entrée')}
+                    title={t('このエントリーを削除', 'Supprimer cette entrée')}
+                  >
+                    <Icon name="trash" />
+                  </button>
+                  {entry.entry_photos?.map((photo) => (
+                    <EntryPhotoRow key={photo.id} entry={entry} photo={photo} />
+                  ))}
+                  {entry.is_local_draft || !entry.entry_photos?.length ? (
+                    <Link href={entry.is_local_draft ? '/entries/new' : `/entries/${entry.id}`} className="entry-open-btn">
+                      <Icon name="edit" />
+                      {t('編集を続ける', 'Reprendre')}
+                    </Link>
+                  ) : null}
                 </div>
               </details>
             ))
           ) : (
-            <p>{t('条件に合うエントリーがありません。', 'Aucune entrée ne correspond aux critères.')}</p>
+            <p className="empty-state">
+              <Icon name={orderedEntries.length ? 'search' : 'image'} />
+              {orderedEntries.length
+                ? t('条件に合うエントリーがありません。', 'Aucune entrée ne correspond aux critères.')
+                : t('写真から、最初のエントリーを。', 'Créez votre première entrée à partir d’une photo.')}
+            </p>
           )}
         </div>
       </div>

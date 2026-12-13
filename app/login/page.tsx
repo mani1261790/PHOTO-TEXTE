@@ -90,15 +90,9 @@ function LoginContent() {
 
   return (
     <div className="page-stack">
-      <div className="card panel-highlight">
+      <header className="page-heading">
         <h1>{t('はじめる', 'Commencer')}</h1>
-        <p>
-          {t(
-            'ログイン後は「設定 → 新規エントリー作成」の順で進めるとスムーズです。',
-            "Après connexion, suivez « Paramètres → Nouvelle entrée »."
-          )}
-        </p>
-      </div>
+      </header>
       <div className="card">
         <div className="auth-switch">
           <button

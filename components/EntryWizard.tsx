@@ -1,12 +1,13 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { CorrectionAnnotationEditor } from "@/components/CorrectionAnnotationEditor";
 import { EntryDiffComparison } from "@/components/EntryDiffComparison";
 import { useLanguage } from "@/components/LanguageProvider";
+import { EntryProgress, type EditorStep } from "@/components/EntryProgress";
+import { Icon } from "@/components/Icon";
 import { apiFetch } from "@/lib/api/fetcher";
 import { getAccessToken } from "@/lib/auth/token-store";
 import { computeReadOnlyDiff } from "@/lib/diff/read-only";
@@ -22,8 +23,6 @@ type EntryStatus =
   | "JP_INTENT_LOCKED"
   | "FINAL_FR_READY"
   | "EXPORTED";
-
-type EditorStep = "draft" | "jp_edit" | "jp_confirm" | "final" | "annotations" | "submit";
 
 type Entry = {
   id: string;
@@ -59,23 +58,18 @@ function isDraftEditable(status: EntryStatus): boolean {
 }
 
 function deriveEditorStep(photo: EntryPhoto): EditorStep {
+  if (photo.status === "JP_INTENT_LOCKED") return "jp_confirm";
   if (photo.final_fr || photo.status === "FINAL_FR_READY" || photo.status === "EXPORTED") {
     return "final";
   }
-  if (photo.jp_auto || photo.status === "JP_AUTO_READY") return "jp_edit";
+  if (photo.jp_auto) return "jp_edit";
   return "draft";
 }
 
-function isExportReady(photos: EntryPhoto[]): boolean {
+function isExportReady(photo: EntryPhoto): boolean {
   return (
-    photos.length > 0 &&
-    photos.every(
-      (photo) =>
-        (photo.status === "FINAL_FR_READY" || photo.status === "EXPORTED") &&
-        Boolean(photo.final_fr) &&
-        Boolean(photo.jp_auto) &&
-        Boolean(photo.jp_intent),
-    )
+    (photo.status === "FINAL_FR_READY" || photo.status === "EXPORTED") &&
+    Boolean(photo.final_fr && photo.jp_auto && photo.jp_intent)
   );
 }
 
@@ -97,14 +91,14 @@ function PhotoPreview({
   );
 }
 
-export function EntryWizard({ id }: { id: string }) {
+export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId?: string }) {
   const router = useRouter();
   const { language } = useLanguage();
   const t = (ja: string, fr: string) => (language === "fr" ? fr : ja);
 
   const [entry, setEntry] = useState<Entry | null>(null);
   const [photos, setPhotos] = useState<EntryPhoto[]>([]);
-  const [activePhotoId, setActivePhotoId] = useState<string | null>(null);
+  const [activePhotoId, setActivePhotoId] = useState<string | null>(initialPhotoId ?? null);
   const [stepByPhotoId, setStepByPhotoId] = useState<Record<string, EditorStep>>({});
   const [jpIntentDraftByPhotoId, setJpIntentDraftByPhotoId] = useState<Record<string, string>>({});
   const [finalDraftByPhotoId, setFinalDraftByPhotoId] = useState<Record<string, string>>({});
@@ -130,10 +124,10 @@ export function EntryWizard({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [draftSaving, setDraftSaving] = useState(false);
   const [finalSavingId, setFinalSavingId] = useState<string | null>(null);
-  const [finalSavedId, setFinalSavedId] = useState<string | null>(null);
   const [exportUrls, setExportUrls] = useState<Partial<Record<"pptx" | "pdf", string>>>({});
   const [exportingFormat, setExportingFormat] = useState<"pptx" | "pdf" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const draftWrites = useRef(new Map<string, Promise<string>>());
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const activePhoto = useMemo(
@@ -147,6 +141,7 @@ export function EntryWizard({ id }: { id: string }) {
   const activeStep = activePhoto
     ? (stepByPhotoId[activePhoto.id] ?? deriveEditorStep(activePhoto))
     : "draft";
+
   const activeJpIntentDraft = activePhoto
     ? (jpIntentDraftByPhotoId[activePhoto.id] ?? activePhoto.jp_auto ?? "")
     : "";
@@ -160,38 +155,24 @@ export function EntryWizard({ id }: { id: string }) {
     ? (annotationsByPhotoId[activePhoto.id] ??
       normalizeCorrectionAnnotations(activePhoto.learning_highlights, activePhoto.final_fr ?? ""))
     : emptyCorrectionAnnotations("");
-  const activeDiffTokens = useMemo(
-    () =>
-      activePhoto?.final_fr
-        ? computeReadOnlyDiff(activePhoto.draft_fr, activeFinalDraft).tokens
-        : [],
-    [activeFinalDraft, activePhoto?.draft_fr, activePhoto?.final_fr],
+  const activeDiff = useMemo(
+    () => activeStep === "final" && activePhoto
+      ? computeReadOnlyDiff(activePhoto.draft_fr, activeFinalDraft)
+      : null,
+    [activeStep, activePhoto, activeFinalDraft],
   );
-  const exportReady = useMemo(() => isExportReady(photos), [photos]);
-  const showExportCard = exportReady && photos.every(
-    (photo) => Boolean(annotationUnlockedByPhotoId[photo.id]),
+  const hasUnsavedFinal = (photo: EntryPhoto) =>
+    (finalDraftByPhotoId[photo.id] ?? photo.final_fr) !== photo.final_fr;
+  const sourceLocked = Boolean(activePhoto && !isDraftEditable(activePhoto.status));
+  const reuseTranslation = sourceLocked || Boolean(activePhoto?.jp_auto);
+  const finalReady = activePhoto && isExportReady(activePhoto);
+  const resumeAnnotations = activePhoto && annotationUnlockedByPhotoId[activePhoto.id] && !hasUnsavedFinal(activePhoto);
+  const pendingPhoto = photos.find((photo) =>
+    !isExportReady(photo) || !annotationUnlockedByPhotoId[photo.id] || hasUnsavedFinal(photo),
   );
+  const showExportCard = photos.length > 0 && !pendingPhoto;
+  const changingStep = busy || finalSavingId !== null || annotationSavingId !== null;
   const hasFinalText = photos.some((photo) => Boolean(photo.final_fr?.trim()));
-  const progress = photos.length
-    ? Math.round(
-        (photos.filter((photo) => photo.status === "FINAL_FR_READY" || photo.status === "EXPORTED")
-          .length /
-          photos.length) *
-          100,
-      )
-    : 0;
-
-  const steps = useMemo(
-    () => [
-      { key: "draft" as const, label: t("1. 写真とフランス語", "1. Photo et français") },
-      { key: "jp_edit" as const, label: t("2. 日本語を修正", "2. Corriger le japonais") },
-      { key: "jp_confirm" as const, label: t("3. 日本語を確定", "3. Valider le japonais") },
-      { key: "final" as const, label: t("4. 最終フランス語", "4. Français final") },
-      { key: "annotations" as const, label: t("5. 訂正ハイライト", "5. Repérage des corrections") },
-      { key: "submit" as const, label: t("6. 提出", "6. Remise") },
-    ],
-    [language],
-  );
 
   async function loadAll() {
     const [entryData, photosData, memoData] = await Promise.all([
@@ -203,6 +184,7 @@ export function EntryWizard({ id }: { id: string }) {
     const orderedPhotos = (photosData.photos ?? []).slice().sort((a, b) => a.position - b.position);
     setEntry(entryData);
     setPhotos(orderedPhotos);
+    draftWrites.current = new Map(orderedPhotos.map((photo) => [photo.id, Promise.resolve(photo.draft_fr)]));
     setMemos(memoData.memos);
     setActivePhotoId((current) =>
       current && orderedPhotos.some((photo) => photo.id === current)
@@ -262,14 +244,14 @@ export function EntryWizard({ id }: { id: string }) {
   }, [id, router]);
 
   useEffect(() => {
-    if (!activePhoto || !isDraftEditable(activePhoto.status) || !activePhoto.draft_fr.trim()) return;
+    if (activeStep !== "draft" || busy || !activePhoto || !isDraftEditable(activePhoto.status) || !activePhoto.draft_fr.trim()) return;
     if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     draftSaveTimerRef.current = setTimeout(() => void savePhotoDraft(activePhoto, true), 900);
     return () => {
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activePhoto?.id, activePhoto?.draft_fr, activePhoto?.status]);
+  }, [activeStep, busy, activePhoto?.id, activePhoto?.draft_fr, activePhoto?.status]);
 
   useEffect(() => {
     if (!entry || !memoDraftTouched || !memoPendingSave) return;
@@ -288,17 +270,6 @@ export function EntryWizard({ id }: { id: string }) {
   function setActiveStep(next: EditorStep) {
     if (!activePhoto) return;
     setStepByPhotoId((current) => ({ ...current, [activePhoto.id]: next }));
-  }
-
-  function canOpenStep(step: EditorStep): boolean {
-    if (!activePhoto) return false;
-    if (step === "draft") return true;
-    if (step === "jp_edit" || step === "jp_confirm") return Boolean(activePhoto.jp_auto);
-    if (step === "annotations") {
-      return Boolean(activePhoto.final_fr) && Boolean(annotationUnlockedByPhotoId[activePhoto.id]);
-    }
-    if (step === "submit") return showExportCard;
-    return Boolean(activePhoto.final_fr);
   }
 
   function goToPhoto(index: number) {
@@ -321,28 +292,35 @@ export function EntryWizard({ id }: { id: string }) {
   }
 
   async function savePhotoDraft(photo: EntryPhoto, silent = false) {
-    if (!isDraftEditable(photo.status) || !photo.draft_fr.trim()) return null;
-    if (silent) setDraftSaving(true);
-    setError(null);
-    try {
+    if (!isDraftEditable(photo.status) || !photo.draft_fr.trim()) return false;
+    // Blur, autosave and Next can overlap. Finish writes in order so a late
+    // save cannot clear a newly generated translation.
+    const previous = draftWrites.current.get(photo.id);
+    const write = (async () => {
+      const saved = await previous?.catch(() => undefined);
+      if (saved === photo.draft_fr) return saved;
+      if (silent) setDraftSaving(true);
+      setError(null);
       const updated = await apiFetch<EntryPhoto>(`/api/entries/${id}/photos/${photo.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ draft_fr: photo.draft_fr }),
+        body: JSON.stringify({ draft_fr: photo.draft_fr, jp_auto: null }),
       });
-      setPhotos((current) =>
-        current.map((item) => (item.id === updated.id ? { ...item, ...updated } : item)),
-      );
-      return updated;
+      return updated.draft_fr;
+    })();
+    draftWrites.current.set(photo.id, write);
+    try {
+      await write;
+      return true;
     } catch (err) {
       setError((err as Error).message);
-      return null;
+      return false;
     } finally {
-      if (silent) setDraftSaving(false);
+      if (draftWrites.current.get(photo.id) === write) setDraftSaving(false);
     }
   }
 
   async function generateJapanese() {
-    if (!activePhoto?.draft_fr.trim()) return;
+    if (!activePhoto?.draft_fr.trim() || !isDraftEditable(activePhoto.status)) return;
     setBusy(true);
     setError(null);
     try {
@@ -369,6 +347,10 @@ export function EntryWizard({ id }: { id: string }) {
 
   async function confirmJapanese() {
     if (!activePhoto || !activeJpIntentDraft.trim()) return;
+    if (finalReady) {
+      setActiveStep("final");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
@@ -403,7 +385,6 @@ export function EntryWizard({ id }: { id: string }) {
   async function saveFinalText() {
     if (!activePhoto || activePhoto.status === "EXPORTED" || !activeFinalDraft.trim()) return;
     setFinalSavingId(activePhoto.id);
-    setFinalSavedId(null);
     setError(null);
     try {
       const textChanged = activeFinalDraft !== (activePhoto.final_fr ?? "");
@@ -429,7 +410,6 @@ export function EntryWizard({ id }: { id: string }) {
       }));
       setAnnotationDirtyByPhotoId((current) => ({ ...current, [updated.id]: false }));
       setAnnotationSavedId(null);
-      setFinalSavedId(updated.id);
       setAnnotationUnlockedByPhotoId((current) => ({ ...current, [updated.id]: true }));
       setStepByPhotoId((current) => ({ ...current, [updated.id]: "annotations" }));
       hintRequestedRef.current = entry?.id ?? id;
@@ -473,10 +453,14 @@ export function EntryWizard({ id }: { id: string }) {
     }
   }
 
-  async function continueToSubmit(photoId: string) {
+  async function continueAfterAnnotations(photoId: string) {
     if (annotationDirtyByPhotoId[photoId]) {
       const saved = await saveAnnotationsForPhoto(photoId);
       if (!saved) return;
+    }
+    if (pendingPhoto) {
+      setActivePhotoId(pendingPhoto.id);
+      return;
     }
     setStepByPhotoId((current) => ({ ...current, [photoId]: "submit" }));
   }
@@ -568,56 +552,58 @@ export function EntryWizard({ id }: { id: string }) {
     return <div className="card">{t("エントリーを読み込み中...", "Chargement de l’entrée...")}</div>;
   }
 
+  const japaneseText = sourceLocked ? (
+    <p className="editor-comparison-text">{activeJpIntentDraft}</p>
+  ) : activePhoto ? (
+    <textarea
+      aria-label={t("修正後の日本語文", "Japonais corrigé")}
+      rows={8}
+      value={activeJpIntentDraft}
+      readOnly={busy}
+      onChange={(event) => {
+        const text = event.target.value;
+        setJpIntentDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: text }));
+      }}
+    />
+  ) : null;
+
   return (
     <div className="page-stack editor-page">
-      <header className="card editor-workspace-header">
-        <div>
-          <Link href="/" className="editor-back-link">
-            {t("← エントリー一覧", "← Liste des entrées")}
-          </Link>
-          <div className="editor-title-row">
-            <h1>{entry.title_fr || "PHOTO-TEXTE"}</h1>
-            <span className="badge">{t(`${progress}% 完了`, `${progress}% terminé`)}</span>
-          </div>
-        </div>
-        <nav className="editor-stepper" aria-label={t("編集ステップ", "Étapes de l’édition")}>
-          {steps.map((step) => (
-            <button
-              key={step.key}
-              type="button"
-              className={`editor-step${activeStep === step.key ? " active" : ""}`}
-              onClick={() => setActiveStep(step.key)}
-              disabled={!canOpenStep(step.key)}
-              aria-current={activeStep === step.key ? "step" : undefined}
-            >
-              {step.label}
-            </button>
-          ))}
-        </nav>
-      </header>
+      <EntryProgress
+        title={entry.title_fr || "PHOTO-TEXTE"}
+        current={activeStep}
+        onBack={setActiveStep}
+        busy={changingStep}
+      />
 
       {activePhoto ? (
         <>
-          {activeStep !== "submit" ? <div className="editor-photo-toolbar" aria-label={t("写真の切り替え", "Navigation des photos")}>
+          {activeStep !== "submit" && photos.length > 1 ? <div className="editor-photo-toolbar" aria-label={t("写真の切り替え", "Navigation des photos")}>
             <button
               type="button"
               className="btn-secondary editor-photo-arrow"
               onClick={() => goToPhoto(activePhotoIndex - 1)}
-              disabled={activePhotoIndex <= 0}
+              disabled={changingStep || activePhotoIndex <= 0}
+              aria-label={t("前の写真", "Photo précédente")}
+              title={t("前の写真", "Photo précédente")}
             >
-              {t("← 前の写真", "← Photo précédente")}
+              <Icon name="chevron-left" />
             </button>
             <div className="editor-photo-position">
+              {activePhoto.photo_preview_url && (
+                <img className="editor-active-thumb" src={activePhoto.photo_preview_url} alt="" />
+              )}
               <strong>{t(`写真 ${activePhotoIndex + 1} / ${photos.length}`, `Photo ${activePhotoIndex + 1} / ${photos.length}`)}</strong>
-              <span>{t(`ステップ ${steps.findIndex((step) => step.key === activeStep) + 1}`, `Étape ${steps.findIndex((step) => step.key === activeStep) + 1}`)}</span>
             </div>
             <button
               type="button"
               className="btn-secondary editor-photo-arrow"
               onClick={() => goToPhoto(activePhotoIndex + 1)}
-              disabled={activePhotoIndex >= photos.length - 1}
+              disabled={changingStep || activePhotoIndex >= photos.length - 1}
+              aria-label={t("次の写真", "Photo suivante")}
+              title={t("次の写真", "Photo suivante")}
             >
-              {t("次の写真 →", "Photo suivante →")}
+              <Icon name="chevron-right" />
             </button>
           </div> : null}
 
@@ -625,7 +611,6 @@ export function EntryWizard({ id }: { id: string }) {
             <div className="editor-stage-grid">
               <section className="card editor-stage-card">
                 <div className="editor-card-heading">
-                  <span className="editor-step-number">1</span>
                   <h2>{t("写真", "Photo")}</h2>
                 </div>
                 <PhotoPreview
@@ -635,15 +620,18 @@ export function EntryWizard({ id }: { id: string }) {
               </section>
               <section className="card editor-stage-card">
                 <div className="editor-card-heading">
-                  <span className="editor-step-number">1</span>
                   <h2>{t("タイトルとフランス語", "Titre et texte français")}</h2>
+                  <span className="status-note draft-save-status" role="status">
+                    {draftSaving ? t("保存中…", "Enregistrement…") : null}
+                  </span>
                 </div>
                 <label>
                   {t("フランス語タイトル", "Titre en français")}
                   <input
                     value={entry.title_fr}
+                    readOnly={!isDraftEditable(entry.status)}
                     onChange={(event) => setEntry({ ...entry, title_fr: event.target.value })}
-                    onBlur={() => void updateEntryTitle(entry.title_fr)}
+                    onBlur={() => { if (isDraftEditable(entry.status)) void updateEntryTitle(entry.title_fr); }}
                     maxLength={200}
                   />
                 </label>
@@ -656,7 +644,7 @@ export function EntryWizard({ id }: { id: string }) {
                       const value = event.target.value;
                       setPhotos((current) =>
                         current.map((photo) =>
-                          photo.id === activePhoto.id ? { ...photo, draft_fr: value } : photo,
+                          photo.id === activePhoto.id ? { ...photo, draft_fr: value, jp_auto: null } : photo,
                         ),
                       );
                     }}
@@ -665,14 +653,20 @@ export function EntryWizard({ id }: { id: string }) {
                     maxLength={8000}
                   />
                 </label>
-                {draftSaving ? <p className="badge">{t("保存中…", "Enregistrement…")}</p> : null}
                 {!isDraftEditable(activePhoto.status) ? (
                   <p className="field-meta editor-field-note">
                     {t("日本語確定後のため、元のフランス語は読み取り専用です。", "Le français source est en lecture seule après validation du japonais.")}
                   </p>
                 ) : null}
-                <button type="button" onClick={() => void generateJapanese()} disabled={busy || !activePhoto.draft_fr.trim()}>
-                  {busy ? t("日本語を生成中…", "Génération du japonais…") : t("日本語文を生成して次へ", "Générer le japonais et continuer")}
+                <button
+                  type="button"
+                  onClick={() => reuseTranslation ? setActiveStep("jp_edit") : void generateJapanese()}
+                  disabled={busy || !activePhoto.draft_fr.trim()}
+                >
+                  {reuseTranslation
+                    ? t("日本語へ", "Voir le japonais")
+                    : busy ? t("日本語を生成中…", "Génération du japonais…") : t("日本語を生成", "Générer le japonais")}
+                  <Icon name="arrow-right" />
                 </button>
               </section>
             </div>
@@ -682,7 +676,6 @@ export function EntryWizard({ id }: { id: string }) {
             <div className="editor-stage-grid">
               <section className="card editor-stage-card">
                 <div className="editor-card-heading">
-                  <span className="editor-step-number">2</span>
                   <h2>{t("写真とフランス語", "Photo et français")}</h2>
                 </div>
                 <PhotoPreview
@@ -693,37 +686,26 @@ export function EntryWizard({ id }: { id: string }) {
               </section>
               <section className="card editor-stage-card">
                 <div className="editor-card-heading">
-                  <span className="editor-step-number">2</span>
-                  <h2>{t("日本語文を修正", "Corriger le texte japonais")}</h2>
+                  <h2>{sourceLocked ? t("確定した日本語文", "Japonais validé") : t("日本語文を修正", "Corriger le texte japonais")}</h2>
                 </div>
-                <label>
-                  {t("日本語文", "Texte japonais")}
-                  <textarea
-                    rows={12}
-                    value={activeJpIntentDraft}
-                    onChange={(event) =>
-                      setJpIntentDraftByPhotoId((current) => ({
-                        ...current,
-                        [activePhoto.id]: event.target.value,
-                      }))
-                    }
-                  />
-                </label>
+                {japaneseText}
                 <div className="editor-card-actions">
-                  <button
-                    type="button"
-                    className="btn-secondary"
-                    onClick={() =>
-                      setJpIntentDraftByPhotoId((current) => ({
+                  {!sourceLocked && activeJpIntentDraft !== activePhoto.jp_auto && (
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setJpIntentDraftByPhotoId((current) => ({
                         ...current,
                         [activePhoto.id]: activePhoto.jp_auto ?? "",
-                      }))
-                    }
-                  >
-                    {t("元に戻す", "Rétablir la traduction")}
-                  </button>
+                      }))}
+                    >
+                      <Icon name="undo" />
+                      {t("最初の訳に戻す", "Rétablir la traduction")}
+                    </button>
+                  )}
                   <button type="button" onClick={() => setActiveStep("jp_confirm")} disabled={!activeJpIntentDraft.trim()}>
                     {t("修正内容を確認", "Vérifier les corrections")}
+                    <Icon name="arrow-right" />
                   </button>
                 </div>
               </section>
@@ -734,116 +716,76 @@ export function EntryWizard({ id }: { id: string }) {
             <div className="editor-stage-grid">
               <section className="card editor-stage-card editor-compare-source">
                 <div className="editor-card-heading">
-                  <span className="editor-step-number">3</span>
                   <h2>{t("翻訳された日本語文", "Traduction japonaise")}</h2>
                 </div>
                 <p className="editor-comparison-text">{activePhoto.jp_auto}</p>
               </section>
               <section className="card editor-stage-card editor-compare-result">
                 <div className="editor-card-heading">
-                  <span className="editor-step-number">3</span>
-                  <h2>{t("修正後の日本語文", "Japonais corrigé")}</h2>
+                  <h2>{sourceLocked ? t("確定した日本語文", "Japonais validé") : t("修正後の日本語文", "Japonais corrigé")}</h2>
                 </div>
-                <textarea
-                  rows={12}
-                  value={activeJpIntentDraft}
-                  onChange={(event) =>
-                    setJpIntentDraftByPhotoId((current) => ({
-                      ...current,
-                      [activePhoto.id]: event.target.value,
-                    }))
-                  }
-                />
+                {japaneseText}
                 <div className="editor-card-actions">
-                  <button type="button" className="btn-secondary" onClick={() => setActiveStep("jp_edit")}>
-                    {t("修正に戻る", "Revenir aux corrections")}
-                  </button>
                   <button type="button" onClick={() => void confirmJapanese()} disabled={busy || !activeJpIntentDraft.trim()}>
-                    {busy ? t("最終文を生成中…", "Génération du texte final…") : t("日本語文を確定", "Valider le texte japonais")}
+                    {finalReady ? t("最終文へ", "Voir le texte final")
+                      : busy ? t("最終文を生成中…", "Génération du texte final…") : t("日本語文を確定", "Valider le texte japonais")}
+                    <Icon name="arrow-right" />
                   </button>
                 </div>
               </section>
             </div>
           ) : null}
 
-          {activeStep === "final" ? (
+          {activeStep === "final" && activeDiff ? (
             <div className="editor-final-stage">
-              <div className="editor-card-heading editor-final-heading">
-                <span className="editor-step-number">4</span>
-                <h2>{t("元のフランス語と最終フランス語", "Français original et final")}</h2>
-              </div>
               <EntryDiffComparison
-                tokens={activeDiffTokens}
-                afterTone="blue"
-                beforeLabel={t("元のフランス語", "Français original")}
-                afterLabel={t("最終フランス語", "Français final")}
-                afterEditor={
-                  <div className="editor-final-input">
-                    <label>
-                      {t("最終フランス語を編集", "Modifier le français final")}
-                      <textarea
-                        rows={8}
-                        value={activeFinalDraft}
-                        onChange={(event) => {
-                          setFinalSavedId(null);
-                          setAnnotationUnlockedByPhotoId((current) => ({
-                            ...current,
-                            [activePhoto.id]: false,
-                          }));
-                          setFinalDraftByPhotoId((current) => ({
-                            ...current,
-                            [activePhoto.id]: event.target.value,
-                          }));
-                        }}
-                        disabled={activePhoto.status === "EXPORTED"}
-                      />
-                    </label>
-                    {activePhoto.status === "EXPORTED" ? (
-                      <p className="field-meta editor-field-note">{t("出力済みのため編集できません。", "Ce texte ne peut plus être modifié après export.")}</p>
-                    ) : (
-                      <div className="editor-card-actions editor-final-actions">
-                        <button
-                          type="button"
-                          className="btn-secondary"
-                          onClick={() => {
-                            setFinalSavedId(null);
-                            setFinalDraftByPhotoId((current) => ({
-                              ...current,
-                              [activePhoto.id]: activeGeneratedFinal,
-                            }));
-                          }}
-                          disabled={activeFinalDraft === activeGeneratedFinal}
-                        >
-                          {t("元に戻す", "Rétablir la version générée")}
-                        </button>
-                        <button type="button" onClick={() => void saveFinalText()} disabled={finalSavingId === activePhoto.id || !activeFinalDraft.trim()}>
-                          {finalSavingId === activePhoto.id ? t("保存中…", "Enregistrement…") : t("最終フランス語を保存して次へ", "Enregistrer et continuer")}
-                        </button>
-                      </div>
-                    )}
-                    {finalSavedId === activePhoto.id ? <p className="badge">{t("保存しました", "Enregistré")}</p> : null}
-                  </div>
+                key={activePhoto.id}
+                diff={activeDiff}
+                saving={finalSavingId === activePhoto.id}
+                onChange={activePhoto.status === "EXPORTED" ? undefined : (value) =>
+                  setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: value }))
                 }
               />
+              {activePhoto.status === "EXPORTED" ? (
+                <p className="field-meta">{t("出力済みのため編集できません。", "Texte en lecture seule après export.")}</p>
+              ) : hasUnsavedFinal(activePhoto) && (activeAnnotations.highlights.length > 0 || activeAnnotations.knownRanges.length > 0) ? (
+                <p className="field-meta" role="status">
+                  {t("保存すると、この写真のハイライトと囲みが消えます。", "Enregistrer effacera les annotations de cette photo.")}
+                </p>
+              ) : null}
+              <div className="editor-final-actions">
+                {activePhoto.status !== "EXPORTED" && activeFinalDraft !== activeGeneratedFinal && (
+                  <button
+                    type="button"
+                    className="editor-undo"
+                    onClick={() => setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: activeGeneratedFinal }))}
+                    disabled={finalSavingId !== null}
+                    aria-label={t("元に戻す", "Rétablir la version générée")}
+                    title={t("元に戻す", "Rétablir la version générée")}
+                  >
+                    <Icon name="undo" />
+                    <span>{t("元に戻す", "Rétablir")}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => resumeAnnotations ? setActiveStep("annotations") : void saveFinalText()}
+                  disabled={finalSavingId !== null || !activeFinalDraft.trim()}
+                >
+                  {resumeAnnotations ? t("ハイライトへ", "Annoter")
+                    : finalSavingId === activePhoto.id ? t("保存中…", "Enregistrement…") : t("保存して次へ", "Enregistrer")}
+                  <Icon name="arrow-right" />
+                </button>
+              </div>
             </div>
           ) : null}
 
           {activeStep === "annotations" && activePhoto.final_fr ? (
             <div className="editor-annotation-stage">
               <div className="editor-card-heading editor-annotation-stage-heading">
-                <span className="editor-step-number">5</span>
                 <div>
                   <h2>{t("訂正ハイライト", "Repérage des corrections")}</h2>
-                  <p className="timeline-detail">
-                    {t(
-                      "保存済みの最終フランス語に、訂正の種類と既知の範囲を指定します。",
-                      "Indiquez les types de correction et les passages déjà connus dans le texte final enregistré.",
-                    )}
-                  </p>
                 </div>
-                <button type="button" className="btn-secondary" onClick={() => setActiveStep("final")}>
-                  {t("最終フランス語に戻る", "Revenir au français final")}
-                </button>
               </div>
               <CorrectionAnnotationEditor
                 text={activePhoto.final_fr}
@@ -859,7 +801,10 @@ export function EntryWizard({ id }: { id: string }) {
                 <section className="card editor-hints-card">
                   <div className="editor-card-heading">
                     <h2>{t("ヒント", "Conseils")}</h2>
-                    <span className="badge">{t("自動生成", "Générés automatiquement")}</span>
+                    <span className="status-note">AI</span>
+                    <button type="button" className="icon-button" onClick={() => void requestHints()} disabled={hintLoading} aria-label={t("ヒントを再生成", "Regénérer les conseils")} title={t("ヒントを再生成", "Regénérer les conseils")}>
+                      <Icon name="refresh" />
+                    </button>
                   </div>
                   {hintLoading ? (
                     <p>{t("ヒントを生成中…", "Génération des conseils…")}</p>
@@ -870,17 +815,14 @@ export function EntryWizard({ id }: { id: string }) {
                   ) : (
                     <p className="timeline-detail">{t("ヒントはまだありません。", "Aucun conseil pour le moment.")}</p>
                   )}
-                  <button type="button" className="btn-secondary" onClick={() => void requestHints()} disabled={hintLoading}>
-                    {t("ヒントを再生成", "Regénérer les conseils")}
-                  </button>
                 </section>
 
                 <section className="card editor-notes-card">
                   <div className="editor-card-heading">
-                    <h2>{t("手書きメモ", "Notes personnelles")}</h2>
-                    <span className="badge">{t("PPTX・PDFに出力", "Incluses dans le PPTX et le PDF")}</span>
+                    <h2>{t("メモ", "Notes")}</h2>
                   </div>
                   <textarea
+                    aria-label={t("メモ", "Notes")}
                     rows={8}
                     value={memoDraft}
                     onChange={(event) => {
@@ -888,13 +830,15 @@ export function EntryWizard({ id }: { id: string }) {
                       setMemoDraftTouched(true);
                       setMemoPendingSave(true);
                     }}
-                    placeholder={t("ヒントを参考に、自分の言葉でメモを書いてください。", "Écrivez vos propres notes en vous aidant des conseils.")}
+                    placeholder={t("気づいたことを自分の言葉で", "Vos remarques, avec vos mots")}
                   />
+                  <p className="field-meta">{t("提出ファイルに含まれます。", "Incluses dans les fichiers à remettre.")}</p>
                   <div className="editor-card-actions">
                     <button type="button" onClick={() => void saveSelfNote(memoDraft)} disabled={memoSaving || !memoPendingSave}>
-                      {memoSaving ? t("保存中…", "Enregistrement…") : t("メモを保存", "Enregistrer les notes")}
+                      <Icon name="check" />
+                      {memoSaving ? t("保存中…", "Enregistrement…") : t("保存", "Enregistrer")}
                     </button>
-                    {!memoSaving && !memoPendingSave && memoSavedAt ? <span className="badge">{t("保存済み", "Enregistré")}</span> : null}
+                    {!memoSaving && !memoPendingSave && memoSavedAt ? <span className="status-note" role="status">{t("保存済み", "Enregistré")}</span> : null}
                   </div>
                 </section>
               </div>
@@ -902,12 +846,15 @@ export function EntryWizard({ id }: { id: string }) {
               <div className="editor-stage-next-row">
                 <button
                   type="button"
-                  onClick={() => void continueToSubmit(activePhoto.id)}
-                  disabled={annotationSavingId === activePhoto.id || !showExportCard}
+                  onClick={() => void continueAfterAnnotations(activePhoto.id)}
+                  disabled={changingStep}
                 >
-                  {annotationDirtyByPhotoId[activePhoto.id]
-                    ? t("訂正ハイライトを保存して提出へ", "Enregistrer les annotations et passer à la remise")
-                    : t("提出へ進む", "Passer à la remise")}
+                  {pendingPhoto
+                    ? t(`写真 ${pendingPhoto.position} へ進む`, `Passer à la photo ${pendingPhoto.position}`)
+                    : annotationDirtyByPhotoId[activePhoto.id]
+                      ? t("保存して提出へ", "Enregistrer et continuer")
+                      : t("提出へ進む", "Passer à la remise")}
+                  <Icon name="arrow-right" />
                 </button>
               </div>
             </div>
@@ -916,43 +863,28 @@ export function EntryWizard({ id }: { id: string }) {
           {activeStep === "submit" && showExportCard ? (
             <div className="editor-submit-stage">
               <div className="editor-card-heading editor-annotation-stage-heading">
-                <span className="editor-step-number">6</span>
                 <div>
                   <h2>{t("提出", "Remise")}</h2>
-                  <p className="timeline-detail">
-                    {t(
-                      "完成した内容を、提出用のPPTXまたはPDFとして書き出します。",
-                      "Exportez le travail terminé au format PPTX ou PDF pour le remettre.",
-                    )}
-                  </p>
                 </div>
-                <button type="button" className="btn-secondary" onClick={() => setActiveStep("annotations")}>
-                  {t("訂正ハイライトに戻る", "Revenir aux annotations")}
-                </button>
               </div>
 
               <section className="card editor-export-card">
-                <div className="editor-card-heading">
-                  <h2>{t("提出用ファイル", "Fichiers à remettre")}</h2>
-                  <span className="badge">{t("出力可能", "Prêt")}</span>
-                </div>
-                <p className="timeline-detail">
-                  {t("すべての写真の最終文が完成しています。", "Tous les textes finaux sont prêts.")}
-                </p>
                 <div className="editor-export-formats">
                   <div className="editor-export-format">
                     <strong>PPTX</strong>
-                    <button type="button" onClick={() => void exportFile("pptx")} disabled={busy || !exportReady}>
-                      {exportingFormat === "pptx" ? t("生成中…", "Génération…") : t("PPTXを生成", "Générer le PPTX")}
+                    <button type="button" onClick={() => void exportFile("pptx")} disabled={busy || !showExportCard} aria-label={t("PPTXを生成", "Générer le PPTX")}>
+                      <Icon name="download" />
+                      {exportingFormat === "pptx" ? t("生成中…", "Génération…") : t("作成", "Générer")}
                     </button>
-                    {exportUrls.pptx ? <a href={exportUrls.pptx}>{t("PPTXをダウンロード", "Télécharger le PPTX")}</a> : null}
+                    {exportUrls.pptx ? <a href={exportUrls.pptx} aria-label={t("PPTXをダウンロード", "Télécharger le PPTX")}>{t("ダウンロード", "Télécharger")}</a> : null}
                   </div>
                   <div className="editor-export-format">
                     <strong>PDF</strong>
-                    <button type="button" onClick={() => void exportFile("pdf")} disabled={busy || !exportReady}>
-                      {exportingFormat === "pdf" ? t("生成中…", "Génération…") : t("PDFを生成", "Générer le PDF")}
+                    <button type="button" onClick={() => void exportFile("pdf")} disabled={busy || !showExportCard} aria-label={t("PDFを生成", "Générer le PDF")}>
+                      <Icon name="download" />
+                      {exportingFormat === "pdf" ? t("生成中…", "Génération…") : t("作成", "Générer")}
                     </button>
-                    {exportUrls.pdf ? <a href={exportUrls.pdf}>{t("PDFをダウンロード", "Télécharger le PDF")}</a> : null}
+                    {exportUrls.pdf ? <a href={exportUrls.pdf} aria-label={t("PDFをダウンロード", "Télécharger le PDF")}>{t("ダウンロード", "Télécharger")}</a> : null}
                   </div>
                 </div>
               </section>
