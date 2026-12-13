@@ -6,8 +6,8 @@ export default function manifest(): MetadataRoute.Manifest {
     short_name: 'PHOTO-TEXTE',
     start_url: '/',
     display: 'standalone',
-    background_color: '#f8fafc',
-    theme_color: '#0f766e',
+    background_color: '#f6f6f9',
+    theme_color: '#213586',
     icons: [
       {
         src: '/icon-192.png',
