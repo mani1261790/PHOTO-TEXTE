@@ -126,18 +126,12 @@ function EntryPhotoRow({ entry, photo, children }: {
     }
   }
 
-  return (
-    <section className="entry-photo-row" aria-label={caption}>
-      {photo.photo_preview_url ? (
-        <img src={photo.photo_preview_url} alt="" className="entry-thumb" loading="lazy" />
-      ) : (
-        <div className="entry-thumb entry-thumb-empty" role="img" aria-label={t('写真なし', 'Pas de photo')}>
-          <Icon name="image" />
-        </div>
-      )}
-      <div className="entry-photo-tools">
+  const multiple = entry.entry_photos.length > 1;
+  const tools = (multiple || children) && (
+    <div className="entry-photo-tools">
+      {multiple && (
         <h2>
-          {!entry.is_local_draft && entry.entry_photos.length > 1 ? (
+          {!entry.is_local_draft ? (
             <Link
               href={{ pathname: entryPath, query: { photo: photo.id } }}
               className="entry-photo-link"
@@ -149,21 +143,27 @@ function EntryPhotoRow({ entry, photo, children }: {
             </Link>
           ) : caption}
         </h2>
-        {!entry.is_local_draft && photo.final_fr && (
-          <button
-            type="button"
-            className="entry-diff-btn"
-            aria-label={t(`${caption}を比較`, `Comparer la photo ${photo.position}`)}
-            aria-pressed={comparing}
-            aria-controls={`copy-${entry.id}-${photo.id}`}
-            onClick={() => void toggleComparison()}
-          >
-            <Icon name="columns" />
-            <span>{t('比較', 'Comparer')}</span>
-          </button>
-        )}
-        {children}
-      </div>
+      )}
+      {!entry.is_local_draft && photo.final_fr && (
+        <button
+          type="button"
+          className="entry-diff-btn"
+          aria-label={t(`${caption}を比較`, `Comparer la photo ${photo.position}`)}
+          aria-pressed={comparing}
+          aria-controls={`copy-${entry.id}-${photo.id}`}
+          onClick={() => void toggleComparison()}
+        >
+          <Icon name="columns" />
+          <span>{t('比較', 'Comparer')}</span>
+        </button>
+      )}
+      {children}
+    </div>
+  );
+
+  return (
+    <section className="entry-photo-row" aria-label={caption}>
+      {multiple && tools}
       <div className="entry-photo-copy" id={`copy-${entry.id}-${photo.id}`}>
         {comparing && diff ? (
           <EntryDiffComparison diff={diff} />
@@ -180,6 +180,7 @@ function EntryPhotoRow({ entry, photo, children }: {
           </div>
         )}
       </div>
+      {!multiple && tools}
     </section>
   );
 }
@@ -269,7 +270,7 @@ export function EntriesDashboard() {
           id: `__local_photo_${idx + 1}__`,
           position: idx + 1,
           final_fr: photo.draftFr ?? null,
-          photo_preview_url: URL.createObjectURL(photo.blob)
+          photo_preview_url: idx === 0 ? URL.createObjectURL(photo.blob) : null
         }));
 
         const fromStorage = Object.values(parsed?.draftByPhotoKey ?? {})
@@ -476,6 +477,7 @@ export function EntriesDashboard() {
             <p>{t('読み込み中...', 'Chargement...')}</p>
           ) : filteredEntries.length ? (
             filteredEntries.map((entry) => {
+              const cover = entry.photo_preview_url ?? entry.entry_photos?.[0]?.photo_preview_url;
               const inlineActions = !entry.is_local_draft && entry.entry_photos?.length === 1;
               const actions = (
                 <EntryActions entry={entry} deleting={deletingId === entry.id} onDelete={() => void deleteEntry(entry)} />
@@ -484,7 +486,7 @@ export function EntriesDashboard() {
                 <details key={entry.id} className="accordion-card">
                   <summary className="accordion-head">
                     <span className="entry-cover" aria-hidden="true">
-                      {entry.photo_preview_url ? <img src={entry.photo_preview_url} alt="" loading="lazy" /> : <Icon name="image" />}
+                      {cover ? <img src={cover} alt="" loading="lazy" /> : <Icon name="image" />}
                     </span>
                     <div className="entry-summary-copy">
                       <strong>{entry.title_fr}</strong>

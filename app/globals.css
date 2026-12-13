@@ -408,7 +408,6 @@ p {
 textarea,
 select[multiple],
 .info-chip,
-.entry-thumb,
 .editor-photo-preview,
 .editor-photo-placeholder,
 .new-entry-empty-photo,
@@ -790,22 +789,6 @@ button[disabled],
 
 .accordion-head::-webkit-details-marker {
     display: none;
-}
-
-.entry-thumb {
-    width: 100%;
-    aspect-ratio: 4 / 3;
-    object-fit: cover;
-    border: 1px solid var(--theme-border);
-    background: var(--theme-soft);
-}
-
-.entry-thumb-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    color: var(--theme-subtle);
-    font-size: 12px;
 }
 
 .form-card label {
@@ -2111,26 +2094,27 @@ button:has(> .ui-icon),
 }
 
 .entry-photo-row {
-    display: grid;
-    grid-template-columns: 140px minmax(0, 1fr);
-    grid-template-rows: auto 1fr;
-    column-gap: 22px;
-    padding: 18px 0;
+    padding: 16px 0;
+}
+
+.entry-photo-row:only-child {
+    padding-bottom: 4px;
 }
 
 .entry-photo-row + .entry-photo-row {
     border-top: 1px solid var(--theme-border);
 }
 
-.entry-photo-row .entry-thumb {
-    grid-row: span 2;
-}
-
 .entry-photo-tools {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
-    margin: -6px 0 6px;
+    margin: -8px 0 4px;
+}
+
+.entry-photo-copy + .entry-photo-tools {
+    margin: 8px 0 0;
 }
 
 .entry-photo-tools h2 {
@@ -2240,21 +2224,9 @@ button:has(> .ui-icon),
 }
 
 @media (max-width: 760px) {
-    .entry-photo-row {
-        grid-template-columns: 56px minmax(0, 1fr);
-        gap: 12px;
-        padding: 16px 0;
-    }
-
-    .entry-photo-row .entry-thumb {
-        grid-row: auto;
-        aspect-ratio: 1.15;
-    }
-
     .entry-photo-tools,
     .entry-actions {
         gap: 2px;
-        margin: 0;
     }
 
     .entry-photo-tools h2 {
@@ -2271,10 +2243,6 @@ button:has(> .ui-icon),
     .entry-photo-tools .entry-delete span,
     :lang(fr) .entry-photo-tools .entry-actions span {
         display: none;
-    }
-
-    .entry-photo-copy {
-        grid-column: 1 / -1;
     }
 
     .entry-diff-comparison {
