@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import {
   authChangeEventName,
@@ -11,6 +11,7 @@ import {
 } from '@/lib/auth/token-store';
 import { LogoMark } from '@/components/LogoMark';
 import { useLanguage } from '@/components/LanguageProvider';
+import { Icon } from '@/components/Icon';
 
 export function TopNav() {
   const router = useRouter();
@@ -19,6 +20,7 @@ export function TopNav() {
   const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
   const [isAuthed, setIsAuthed] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuToggleRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const syncAuth = () => setIsAuthed(Boolean(getAccessToken()));
@@ -38,6 +40,17 @@ export function TopNav() {
   }, [pathname]);
 
   const closeMenu = () => setMenuOpen(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      setMenuOpen(false);
+      menuToggleRef.current?.focus();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [menuOpen]);
 
   const handleLogout = async () => {
     await fetch('/api/auth/sign-out', {
@@ -61,7 +74,6 @@ export function TopNav() {
           </span>
           <span>
             <strong>PHOTO-TEXTE</strong>
-            <small>Atelier de rédaction visuelle</small>
           </span>
         </Link>
         <nav
@@ -71,22 +83,27 @@ export function TopNav() {
         >
           {isAuthed ? (
             <>
-              <Link href="/" onClick={closeMenu}>
-                {t('エントリー一覧', 'Entrées')}
+              <Link href="/" onClick={closeMenu} aria-current={pathname === '/' || pathname === '/entries' ? 'page' : undefined}>
+                <Icon name="entries" />
+                {t('エントリー', 'Entrées')}
               </Link>
-              <Link href="/settings" onClick={closeMenu}>
+              <Link href="/settings" onClick={closeMenu} aria-current={pathname === '/settings' ? 'page' : undefined}>
+                <Icon name="settings" />
                 {t('設定', 'Paramètres')}
               </Link>
               <button type="button" className="topnav-action" onClick={handleLogout}>
+                <Icon name="log-out" />
                 {t('ログアウト', 'Déconnexion')}
               </button>
             </>
           ) : (
             <div className="topnav-auth-links">
               <Link href="/login" onClick={closeMenu}>
+                <Icon name="log-in" />
                 {t('ログイン', 'Connexion')}
               </Link>
               <Link href="/login?mode=signup" onClick={closeMenu}>
+                <Icon name="user-plus" />
                 {t('新規登録', 'Créer un compte')}
               </Link>
             </div>
@@ -119,6 +136,7 @@ export function TopNav() {
             </label>
           </fieldset>
           <button
+            ref={menuToggleRef}
             type="button"
             className="topnav-toggle"
             aria-label={menuOpen ? t('メニューを閉じる', 'Fermer le menu') : t('メニューを開く', 'Ouvrir le menu')}

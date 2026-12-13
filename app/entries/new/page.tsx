@@ -6,6 +6,8 @@ import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "re
 import { apiFetch, apiFetchForm } from "@/lib/api/fetcher";
 import { getAccessToken } from "@/lib/auth/token-store";
 import { useLanguage } from "@/components/LanguageProvider";
+import { Icon } from "@/components/Icon";
+import { EntryProgress } from "@/components/EntryProgress";
 
 const NEW_ENTRY_DRAFT_STORAGE_KEY = "photo-texte:new-entry-draft:v1";
 const NEW_ENTRY_DRAFT_DB = "photo-texte-drafts";
@@ -537,28 +539,21 @@ export default function NewEntryPage() {
 
   return (
     <div className="page-stack new-entry-workspace">
-      <header className="card panel-highlight new-entry-header">
-        <span className="eyebrow">{t("ステップ 1 / 6", "Étape 1 / 6")}</span>
-        <h1>{t("写真とフランス語", "Photos et texte français")}</h1>
-        <p>
-          {t(
-            "最大10枚の写真を選び、写真ごとにフランス語テキストを書いてください。",
-            "Sélectionnez jusqu’à 10 photos et écrivez un texte français pour chacune.",
-          )}
-        </p>
-      </header>
+      <EntryProgress current="draft" title={t("写真とフランス語", "Photos et texte français")} />
 
       <form onSubmit={onSubmit} className="new-entry-form">
         <div className="editor-stage-grid new-entry-stage-grid">
           <section className="card editor-stage-card new-entry-picker-card">
             <div className="editor-card-heading">
-              <span className="editor-step-number">1</span>
-              <h2>{t("写真を選ぶ", "Choisir les photos")}</h2>
-              <span className="badge">{photos.length} / 10</span>
+              <Icon name="image" />
+              <h2>{t("写真", "Photos")}</h2>
+              <span className="status-note">{photos.length} / 10</span>
             </div>
             <label className="new-entry-file-picker">
-              {t("写真を追加（最大10枚）", "Ajouter des photos (max. 10)")}
+              <Icon name="plus" />
+              <span>{t("写真を追加", "Ajouter des photos")}</span>
               <input
+                aria-label={t("写真を追加（最大10枚）", "Ajouter des photos (max. 10)")}
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 multiple
@@ -580,6 +575,7 @@ export default function NewEntryPage() {
                       key={`${photo.file.name}-${index}`}
                       type="button"
                       className={index === activeIndex ? "pill pill-active" : "pill"}
+                      aria-pressed={index === activeIndex}
                       onClick={() => setActiveIndex(index)}
                     >
                       {t("写真", "Photo")} {index + 1}
@@ -589,14 +585,15 @@ export default function NewEntryPage() {
               </>
             ) : (
               <div className="new-entry-empty-photo">
-                {t("左上のピッカーから写真を選択してください。", "Choisissez des photos avec le sélecteur ci-dessus.")}
+                <Icon name="image" />
+                <span>{t("写真を追加してください", "Ajoutez vos photos")}</span>
               </div>
             )}
           </section>
 
           <section className="card editor-stage-card new-entry-copy-card">
             <div className="editor-card-heading">
-              <span className="editor-step-number">1</span>
+              <Icon name="text" />
               <h2>{t("タイトルと本文", "Titre et texte")}</h2>
             </div>
             <label>
@@ -629,9 +626,6 @@ export default function NewEntryPage() {
                 disabled={!activePhoto}
               />
             </label>
-            <p className="timeline-detail">
-              {t("写真を切り替えると、それぞれ別の文章を入力できます。", "Chaque photo conserve son propre texte lorsque vous naviguez.")}
-            </p>
           </section>
         </div>
 
@@ -642,8 +636,10 @@ export default function NewEntryPage() {
               className="btn-secondary editor-photo-arrow"
               onClick={() => goToPhoto(activeIndex - 1)}
               disabled={busy || activeIndex === 0}
+              aria-label={t("前の写真", "Photo précédente")}
+              title={t("前の写真", "Photo précédente")}
             >
-              {t("← 前の写真", "← Photo précédente")}
+              <Icon name="chevron-left" />
             </button>
             <div className="editor-photo-position">
               <strong>{t(`写真 ${activeIndex + 1} / ${photos.length}`, `Photo ${activeIndex + 1} / ${photos.length}`)}</strong>
@@ -654,8 +650,10 @@ export default function NewEntryPage() {
               className="btn-secondary editor-photo-arrow"
               onClick={() => goToPhoto(activeIndex + 1)}
               disabled={busy || activeIndex === photos.length - 1}
+              aria-label={t("次の写真", "Photo suivante")}
+              title={t("次の写真", "Photo suivante")}
             >
-              {t("次の写真 →", "Photo suivante →")}
+              <Icon name="chevron-right" />
             </button>
           </div>
         ) : null}
@@ -663,13 +661,17 @@ export default function NewEntryPage() {
         <div className="new-entry-actions">
           <div className="new-entry-photo-actions">
             <button type="button" className="btn-secondary" onClick={() => removePhoto(activeIndex)} disabled={busy || !activePhoto}>
-              {t("この写真を削除", "Supprimer cette photo")}
+              <Icon name="trash" />
+              {t("削除", "Supprimer")}
             </button>
             <button type="button" className="btn-secondary" onClick={() => replaceInputRef.current?.click()} disabled={busy || !activePhoto}>
-              {t("この写真を選び直す", "Remplacer cette photo")}
+              <Icon name="refresh" />
+              {t("差し替え", "Remplacer")}
             </button>
             <input
               ref={replaceInputRef}
+              aria-label={t("写真を差し替え", "Remplacer la photo")}
+              tabIndex={-1}
               type="file"
               accept="image/jpeg,image/png,image/webp"
               onChange={handleReplaceFileChange}
@@ -680,6 +682,7 @@ export default function NewEntryPage() {
             {busy
               ? t("作成して日本語を生成中…", "Création et génération du japonais…")
               : t("日本語文を生成", "Générer le texte japonais")}
+            <Icon name="arrow-right" />
           </button>
         </div>
       </form>

@@ -157,42 +157,29 @@ export function CorrectionAnnotationEditor({
 
   return (
     <section className="card correction-annotation-editor">
-      <div className="editor-card-heading correction-annotation-heading">
-        <div>
-          <span className="eyebrow">{t("訂正ハイライト", "Repérage des corrections")}</span>
-          <h2>{t("最終フランス語に印を付ける", "Annoter le texte final en français")}</h2>
-        </div>
-        <span className="badge">
-          {t(
-            `色 ${value.highlights.length}・囲み ${value.knownRanges.length}`,
-            `Surlignages : ${value.highlights.length} · Encadrés : ${value.knownRanges.length}`,
-          )}
-        </span>
-      </div>
-
       <p id="correction-annotation-help" className="timeline-detail">
         {t(
-          "通常どおり文中をドラッグしてから、付けたい色または囲みを選びます。選択に含まれる語全体が対象です。同じ種類をもう一度押すと外れます。",
-          "Sélectionnez normalement un passage, puis choisissez une couleur ou un encadré. Les mots touchés par la sélection sont pris en entier. Appuyez de nouveau sur le même type pour le retirer.",
+          "語句を選択して、色や囲みを付けます。同じボタンでもう一度押すと解除できます。",
+          "Sélectionnez des mots, puis une couleur ou un encadré. Appuyez à nouveau pour retirer la marque.",
         )}
       </p>
 
       <div className="correction-annotation-toolbar" aria-label={t("印の種類", "Types d’annotation")}>
         <button type="button" className="annotation-action annotation-action-green" onClick={() => applyHighlight("useful_word")} disabled={!selection}>
           <span className="annotation-swatch" aria-hidden />
-          {t("有用な名詞・形容詞", "Noms et adjectifs utiles")}
+          {t("名詞・形容詞", "Noms et adjectifs")}
         </button>
         <button type="button" className="annotation-action annotation-action-orange" onClick={() => applyHighlight("useful_verb")} disabled={!selection}>
           <span className="annotation-swatch" aria-hidden />
-          {t("有用な動詞", "Verbes utiles")}
+          {t("動詞", "Verbes")}
         </button>
         <button type="button" className="annotation-action annotation-action-yellow" onClick={() => applyHighlight("grammar")} disabled={!selection}>
           <span className="annotation-swatch" aria-hidden />
-          {t("その他の文法", "Autres points de grammaire")}
+          {t("文法", "Grammaire")}
         </button>
         <button type="button" className="annotation-action annotation-action-known" onClick={applyKnownBox} disabled={!selection}>
           <span className="annotation-box-sample" aria-hidden />
-          {t("知っている範囲を囲む", "Encadrer ce que je connais")}
+          {t("既知の語句", "Passage connu")}
         </button>
       </div>
 
@@ -213,7 +200,7 @@ export function CorrectionAnnotationEditor({
             <span>« {selectedText.length > 120 ? `${selectedText.slice(0, 117)}…` : selectedText} »</span>
           </p>
         ) : (
-          <p>{t("テキストを普通にドラッグして、対象の語を選択してください。", "Faites glisser normalement sur le texte pour sélectionner les mots à annoter.")}</p>
+          <p>{t("語句が選択されていません", "Aucun mot sélectionné")}</p>
         )}
       </div>
 
@@ -223,10 +210,10 @@ export function CorrectionAnnotationEditor({
             ? t("未保存の変更があります。", "Des modifications ne sont pas enregistrées.")
             : saved
               ? t("保存しました。", "Annotations enregistrées.")
-              : t("色は重ねず、囲み線だけを独立して追加できます。", "Les couleurs ne se superposent pas ; l’encadré reste indépendant.")}
+              : null}
         </p>
         <button type="button" onClick={onSave} disabled={!dirty || saving}>
-          {saving ? t("保存中…", "Enregistrement…") : t("訂正ハイライトを保存", "Enregistrer les annotations")}
+          {saving ? t("保存中…", "Enregistrement…") : t("保存", "Enregistrer")}
         </button>
       </div>
     </section>

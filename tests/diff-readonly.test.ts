@@ -27,4 +27,10 @@ describe('diff endpoint contract', () => {
       after: 'Je vais tranquillement à la maison.'
     });
   });
+
+  it('preserves each side’s line breaks and spacing during edits', () => {
+    const before = 'Un  café.\nPuis une promenade.';
+    const after = 'Un café.\n\nPuis une promenade.\n';
+    expect(reconstructDiffSides(computeReadOnlyDiff(before, after).tokens)).toEqual({ before, after });
+  });
 });
