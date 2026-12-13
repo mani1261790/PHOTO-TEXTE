@@ -92,7 +92,10 @@ async function createOpenAIResponse(
 
   const payload = await response.json() as OpenAIResponse;
   if (!response.ok) {
-    const reason = payload.error?.code ?? payload.error?.type ?? 'unknown_error';
+    const code = payload.error?.code ?? payload.error?.type;
+    const reason = typeof code === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(code) ? code : 'unknown_error';
+    // Keep student text, credentials and the provider's free-form message out of logs.
+    console.warn('openai_request_failed', response.status, reason);
     throw new Error(`OpenAI request failed (${response.status}: ${reason})`);
   }
 
