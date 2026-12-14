@@ -29,7 +29,7 @@ function whenVisible(element: Element, show: () => void) {
 }
 
 type Preview = { photo_preview_url: string | null };
-type Props = { src: string; entryId: string; className: string; alt: string; unavailableLabel?: string };
+type Props = { src: string; entryId?: string; className: string; alt: string; unavailableLabel?: string };
 
 // Signed links can expire while a photo is below the fold.
 async function previewUrl(src: string, entryId: string, signal: AbortSignal) {
@@ -60,7 +60,7 @@ function Photo({ src, entryId, className, alt, unavailableLabel }: Props) {
     const { signal } = controller;
     const stop = whenVisible(frame.current!, async () => {
       setStatus('loading');
-      const resolved = await previewUrl(src, entryId, signal).catch(() => null);
+      const resolved = entryId ? await previewUrl(src, entryId, signal).catch(() => null) : src;
       if (signal.aborted) return;
       if (resolved) setUrl(resolved);
       else setStatus('failed');

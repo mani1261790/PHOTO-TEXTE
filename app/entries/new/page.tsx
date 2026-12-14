@@ -1,7 +1,10 @@
 "use client";
 
+import { Loading } from "@/components/Loading";
+import { DeferredPhoto } from "@/components/DeferredPhoto";
+import { Hint } from "@/components/Hint";
 import { useRouter } from "next/navigation";
-import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { ChangeEvent, FormEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 
 import { apiFetch, apiFetchForm } from "@/lib/api/fetcher";
 import { getAccessToken } from "@/lib/auth/token-store";
@@ -168,7 +171,15 @@ export default function NewEntryPage() {
   >({});
 
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [restoring, setRestoring] = useState(true);
+  const [photoTask, setPhotoTask] = useState<"add" | "replace" | "remaining" | null>(null);
+  const preparingPhotos = photoTask !== null;
+  const [sending, setSending] = useState(false);
+  const [navigating, navigate] = useTransition();
+  const submitting = sending || navigating;
+  const busy = restoring || submitting || preparingPhotos;
+  const edited = useRef(false);
+  const latestPhotos = useRef<PhotoDraft[]>([]);
 
   function buildReselectPhotoMessage(photoNumber: number): string {
     return t(
@@ -180,25 +191,23 @@ export default function NewEntryPage() {
   useEffect(() => {
     if (!getAccessToken()) {
       router.replace("/login");
+      return;
     }
-  }, [router]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const raw = window.localStorage.getItem(NEW_ENTRY_DRAFT_STORAGE_KEY);
-    if (raw) {
-      try {
+    let active = true;
+    try {
+      const raw = window.localStorage.getItem(NEW_ENTRY_DRAFT_STORAGE_KEY);
+      if (raw) {
         const parsed = JSON.parse(raw) as NewEntryAutoDraft;
         setTitleFr(parsed.titleFr ?? "");
         setSavedDraftByPhotoKey(parsed.draftByPhotoKey ?? {});
-      } catch {
-        // Ignore invalid cached content.
       }
+    } catch {
+      // Storage may be unavailable or contain an invalid draft.
     }
 
     loadIndexedDraft()
       .then((draft) => {
-        if (!draft) return;
+        if (!active || !draft) return;
         setTitleFr(draft.titleFr ?? "");
         const restored = (draft.photos ?? []).map((p) => {
           const file = new File([p.blob], p.name, {
@@ -219,22 +228,16 @@ export default function NewEntryPage() {
         );
       })
       .catch(() => {
-        // Ignore IndexedDB errors and continue without restore.
-      });
-  }, []);
+        // Keep the text-only fallback if IndexedDB is unavailable.
+      })
+      .finally(() => { if (active) setRestoring(false); });
 
-  // Cleanup object URLs on unmount / when photos list changes.
-  useEffect(() => {
-    return () => {
-      for (const p of photos) {
-        try {
-          URL.revokeObjectURL(p.previewUrl);
-        } catch {
-          // no-op
-        }
-      }
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    return () => { active = false; };
+  }, [router]);
+
+  useEffect(() => { latestPhotos.current = photos; }, [photos]);
+  useEffect(() => () => {
+    for (const photo of latestPhotos.current) URL.revokeObjectURL(photo.previewUrl);
   }, []);
 
   useEffect(() => {
@@ -258,9 +261,10 @@ export default function NewEntryPage() {
   }, [busy, titleFr, photos]);
 
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    if (restoring || preparingPhotos || !edited.current) return;
 
     const timer = setTimeout(() => {
+      if (!edited.current) return;
       const draftByPhotoKey = Object.fromEntries(
         photos
           .map((p) => [photoDraftKey(p.file), p.draftFr] as const)
@@ -299,46 +303,36 @@ export default function NewEntryPage() {
     }, 500);
 
     return () => clearTimeout(timer);
-  }, [titleFr, photos]);
+  }, [restoring, preparingPhotos, titleFr, photos]);
 
-  async function onPickFiles(files: FileList | null) {
-    if (!files) return;
-
+  async function onPickFiles(files: File[]) {
     setError(null);
 
-    const selected = Array.from(files);
     const existingCount = photos.length;
     const maxAdd = Math.max(0, 10 - existingCount);
-    const toAdd = selected.slice(0, maxAdd);
+    const toAdd = files.slice(0, maxAdd);
 
-    if (selected.length > maxAdd) {
+    if (files.length > maxAdd) {
       setError(t("写真は最大10枚までです。", "Maximum 10 photos."));
     }
 
-    const next: PhotoDraft[] = [];
-    for (const originalFile of toAdd) {
+    for (const [index, originalFile] of toAdd.entries()) {
       const file = await maybeDownscalePhoto(originalFile).catch(() => originalFile);
       const draftFr =
         savedDraftByPhotoKey[photoDraftKey(originalFile)] ??
         savedDraftByPhotoKey[photoDraftKey(file)] ??
         "";
-      next.push({
-        file,
-        previewUrl: URL.createObjectURL(file),
-        draftFr,
-      });
-    }
-
-    setPhotos((prev) => [...prev, ...next]);
-    // Focus the first newly added photo for drafting.
-    if (next.length > 0) {
-      setActiveIndex(existingCount);
+      const next = { file, previewUrl: URL.createObjectURL(file), draftFr };
+      edited.current = true;
+      setPhotos((current) => [...current, next]);
+      if (index === 0) {
+        setActiveIndex(existingCount);
+        if (toAdd.length > 1) setPhotoTask("remaining");
+      }
     }
   }
 
-  async function replacePhoto(index: number, fileList: FileList | null) {
-    const originalFile = fileList?.[0];
-    if (!originalFile) return;
+  async function replacePhoto(index: number, originalFile: File) {
 
     setError(null);
 
@@ -374,31 +368,25 @@ export default function NewEntryPage() {
     }
   }
 
-  function handleAddFilesChange(event: ChangeEvent<HTMLInputElement>) {
-    const files = event.target.files
-      ? Array.from(event.target.files)
-      : null;
+  async function preparePhotos(event: ChangeEvent<HTMLInputElement>, replace = false) {
+    const files = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
-    if (!files) return;
+    if (!files.length || busy) return;
 
-    const dataTransfer = new DataTransfer();
-    files.forEach((file) => dataTransfer.items.add(file));
-    void onPickFiles(dataTransfer.files);
-  }
-
-  function handleReplaceFileChange(event: ChangeEvent<HTMLInputElement>) {
-    const files = event.target.files
-      ? Array.from(event.target.files)
-      : null;
-    event.currentTarget.value = "";
-    if (!files) return;
-
-    const dataTransfer = new DataTransfer();
-    files.forEach((file) => dataTransfer.items.add(file));
-    void replacePhoto(activeIndex, dataTransfer.files);
+    setPhotoTask(replace ? "replace" : "add");
+    try {
+      if (replace) await replacePhoto(activeIndex, files[0]);
+      else await onPickFiles(files);
+      edited.current = true;
+    } catch {
+      setError(buildReselectPhotoMessage((replace ? activeIndex : photos.length) + 1));
+    } finally {
+      setPhotoTask(null);
+    }
   }
 
   function removePhoto(index: number) {
+    edited.current = true;
     setPhotos((prev) => {
       const target = prev[index];
       if (target) {
@@ -425,6 +413,7 @@ export default function NewEntryPage() {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
 
     if (photos.length === 0) {
       setError(
@@ -450,7 +439,7 @@ export default function NewEntryPage() {
       return;
     }
 
-    setBusy(true);
+    setSending(true);
     setError(null);
 
     try {
@@ -498,6 +487,7 @@ export default function NewEntryPage() {
         },
       );
 
+      edited.current = false;
       if (typeof window !== "undefined") {
         window.localStorage.removeItem(NEW_ENTRY_DRAFT_STORAGE_KEY);
         void clearIndexedDraft().catch(() => undefined);
@@ -514,7 +504,7 @@ export default function NewEntryPage() {
           }),
         ),
       );
-      router.push(`/entries/${created.entry.id}`);
+      navigate(() => router.push(`/entries/${created.entry.id}`));
     } catch (err) {
       const message = (err as Error).message || "";
       if (message.startsWith("PHOTO_RESELECT_REQUIRED:")) {
@@ -533,7 +523,7 @@ export default function NewEntryPage() {
           : message,
       );
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   }
 
@@ -541,52 +531,60 @@ export default function NewEntryPage() {
     <div className="page-stack new-entry-workspace">
       <EntryProgress current="draft" title={t("写真とフランス語", "Photos et texte français")} />
 
-      <form onSubmit={onSubmit} className="new-entry-form">
+      <form aria-busy={restoring} noValidate onSubmit={onSubmit} className="new-entry-form">
         <div className="editor-stage-grid new-entry-stage-grid">
           <section className="card editor-stage-card new-entry-picker-card">
             <div className="editor-card-heading">
               <Icon name="image" />
               <h2>{t("写真", "Photos")}</h2>
-              <span className="status-note">{photos.length} / 10</span>
+              <span className="status-note">
+                {restoring || preparingPhotos ? t("読み込み中…", "Chargement…") : `${photos.length} / 10`}
+              </span>
             </div>
             <label className="new-entry-file-picker">
               <Icon name="plus" />
               <span>{t("写真を追加", "Ajouter des photos")}</span>
               <input
                 aria-label={t("写真を追加（最大10枚）", "Ajouter des photos (max. 10)")}
-                type="file"
+                type="file" title=""
                 accept="image/jpeg,image/png,image/webp"
                 multiple
-                onChange={handleAddFilesChange}
+                onChange={(event) => void preparePhotos(event)}
                 disabled={busy || photos.length >= 10}
               />
             </label>
 
-            {activePhoto ? (
-              <>
-                <img
-                  src={activePhoto.previewUrl}
-                  alt={`photo-${activeIndex + 1}`}
-                  className="editor-photo-preview"
-                />
-                <div className="new-entry-photo-tabs" aria-label={t("選択した写真", "Photos sélectionnées")}>
-                  {photos.map((photo, index) => (
-                    <button
-                      key={`${photo.file.name}-${index}`}
-                      type="button"
-                      className={index === activeIndex ? "pill pill-active" : "pill"}
-                      aria-pressed={index === activeIndex}
-                      onClick={() => setActiveIndex(index)}
-                    >
-                      {t("写真", "Photo")} {index + 1}
-                    </button>
-                  ))}
-                </div>
-              </>
+            {restoring || (preparingPhotos && !activePhoto) ? (
+              <Loading layout="photo" label={t("写真を読み込み中", "Chargement des photos")} />
+            ) : activePhoto ? (
+              <DeferredPhoto
+                src={activePhoto.previewUrl}
+                alt={`photo-${activeIndex + 1}`}
+                className="editor-photo-preview"
+              />
             ) : (
               <div className="new-entry-empty-photo">
                 <Icon name="image" />
                 <span>{t("写真を追加してください", "Ajoutez vos photos")}</span>
+              </div>
+            )}
+            {restoring && Object.keys(savedDraftByPhotoKey).length > 0 && (
+              <div className="new-entry-photo-tabs" aria-hidden="true" />
+            )}
+            {photos.length > 0 && (
+              <div className="new-entry-photo-tabs" aria-label={t("選択した写真", "Photos sélectionnées")}>
+                {photos.map((photo, index) => (
+                  <button
+                    key={`${photo.file.name}-${index}`}
+                    type="button"
+                    className={index === activeIndex ? "pill pill-active" : "pill"}
+                    aria-pressed={index === activeIndex}
+                    disabled={busy}
+                    onClick={() => setActiveIndex(index)}
+                  >
+                    {t("写真", "Photo")} {index + 1}
+                  </button>
+                ))}
               </div>
             )}
           </section>
@@ -600,7 +598,13 @@ export default function NewEntryPage() {
               {t("フランス語タイトル", "Titre en français")}
               <input
                 value={titleFr}
-                onChange={(event) => setTitleFr(event.target.value)}
+                aria-busy={restoring && !titleFr}
+                disabled={restoring}
+                readOnly={submitting}
+                onChange={(event) => {
+                  edited.current = true;
+                  setTitleFr(event.target.value);
+                }}
                 required
                 maxLength={200}
               />
@@ -612,6 +616,7 @@ export default function NewEntryPage() {
               <textarea
                 value={activePhoto?.draftFr ?? ""}
                 onChange={(event) => {
+                  edited.current = true;
                   const value = event.target.value;
                   setPhotos((current) =>
                     current.map((photo, index) =>
@@ -622,8 +627,8 @@ export default function NewEntryPage() {
                 rows={12}
                 required
                 maxLength={8000}
-                placeholder="Ex : J'ai vu un coucher de soleil."
-                disabled={!activePhoto}
+                placeholder={restoring ? undefined : "Ex : J'ai vu un coucher de soleil."}
+                disabled={!activePhoto || (busy && photoTask !== "remaining")}
               />
             </label>
           </section>
@@ -631,30 +636,32 @@ export default function NewEntryPage() {
 
         {photos.length ? (
           <div className="editor-photo-toolbar new-entry-photo-toolbar">
-            <button
-              type="button"
-              className="btn-secondary editor-photo-arrow"
-              onClick={() => goToPhoto(activeIndex - 1)}
-              disabled={busy || activeIndex === 0}
-              aria-label={t("前の写真", "Photo précédente")}
-              title={t("前の写真", "Photo précédente")}
-            >
-              <Icon name="chevron-left" />
-            </button>
+            <Hint text={t("前の写真", "Photo précédente")}>
+              <button
+                type="button"
+                className="btn-secondary editor-photo-arrow"
+                onClick={() => goToPhoto(activeIndex - 1)}
+                disabled={busy || activeIndex === 0}
+                aria-label={t("前の写真", "Photo précédente")}
+              >
+                <Icon name="chevron-left" />
+              </button>
+            </Hint>
             <div className="editor-photo-position">
               <strong>{t(`写真 ${activeIndex + 1} / ${photos.length}`, `Photo ${activeIndex + 1} / ${photos.length}`)}</strong>
               <span>{activePhoto?.file.name}</span>
             </div>
-            <button
-              type="button"
-              className="btn-secondary editor-photo-arrow"
-              onClick={() => goToPhoto(activeIndex + 1)}
-              disabled={busy || activeIndex === photos.length - 1}
-              aria-label={t("次の写真", "Photo suivante")}
-              title={t("次の写真", "Photo suivante")}
-            >
-              <Icon name="chevron-right" />
-            </button>
+            <Hint text={t("次の写真", "Photo suivante")}>
+              <button
+                type="button"
+                className="btn-secondary editor-photo-arrow"
+                onClick={() => goToPhoto(activeIndex + 1)}
+                disabled={busy || activeIndex === photos.length - 1}
+                aria-label={t("次の写真", "Photo suivante")}
+              >
+                <Icon name="chevron-right" />
+              </button>
+            </Hint>
           </div>
         ) : null}
 
@@ -670,16 +677,17 @@ export default function NewEntryPage() {
             </button>
             <input
               ref={replaceInputRef}
+              disabled={busy || !activePhoto}
               aria-label={t("写真を差し替え", "Remplacer la photo")}
               tabIndex={-1}
-              type="file"
+              type="file" title=""
               accept="image/jpeg,image/png,image/webp"
-              onChange={handleReplaceFileChange}
+              onChange={(event) => void preparePhotos(event, true)}
               className="visually-hidden"
             />
           </div>
           <button type="submit" disabled={!canSubmit} className="new-entry-submit">
-            {busy
+            {submitting
               ? t("作成して日本語を生成中…", "Création et génération du japonais…")
               : t("日本語文を生成", "Générer le texte japonais")}
             <Icon name="arrow-right" />

@@ -8,5 +8,5 @@ export default async function EntryPage({
   searchParams: Promise<{ photo?: string | string[] }>;
 }) {
   const [{ id }, { photo }] = await Promise.all([params, searchParams]);
-  return <EntryWizard id={id} initialPhotoId={typeof photo === 'string' ? photo : undefined} />;
+  return <EntryWizard key={id} id={id} initialPhotoId={typeof photo === 'string' ? photo : undefined} />;
 }

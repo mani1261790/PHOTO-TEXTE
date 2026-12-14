@@ -7,6 +7,7 @@ const paths = {
   'log-in': <><path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M3 12h12m-5-5 5 5-5 5" /></>,
   'user-plus': <><circle cx="9" cy="7" r="4" /><path d="M2 21v-2a7 7 0 0 1 14 0v2m1-13h6m-3-3v6" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
+  close: <path d="M6 6l12 12M18 6 6 18" />,
   search: <><circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5" /></>,
   filter: <><path d="M4 7h16M4 17h16" /><circle cx="9" cy="7" r="2" fill="var(--theme-surface)" /><circle cx="15" cy="17" r="2" fill="var(--theme-surface)" /></>,
   'chevron-down': <path d="m6 9 6 6 6-6" />,

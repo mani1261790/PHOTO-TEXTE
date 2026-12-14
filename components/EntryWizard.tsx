@@ -1,5 +1,6 @@
 "use client";
 
+import { Hint } from "@/components/Hint";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -7,6 +8,7 @@ import { CorrectionAnnotationEditor } from "@/components/CorrectionAnnotationEdi
 import { EntryDiffComparison } from "@/components/EntryDiffComparison";
 import { useLanguage } from "@/components/LanguageProvider";
 import { EntryProgress } from "@/components/EntryProgress";
+import EntryLoading from "@/components/EntryLoading";
 import { Loading } from "@/components/Loading";
 import { DeferredPhoto } from "@/components/DeferredPhoto";
 import { Icon } from "@/components/Icon";
@@ -102,6 +104,8 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   const t = (ja: string, fr: string) => (language === "fr" ? fr : ja);
 
   const [entry, setEntry] = useState<Entry | null>(null);
+  const [titleFailed, setTitleFailed] = useState(false);
+  const [photosLoaded, setPhotosLoaded] = useState(false);
   const [photos, setPhotos] = useState<EntryPhoto[]>([]);
   const [activePhotoId, setActivePhotoId] = useState<string | null>(initialPhotoId ?? null);
   const [progressByPhotoId, setProgressByPhotoId] = useState<Record<string, PhotoProgress>>({});
@@ -114,6 +118,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   const [annotationSavedId, setAnnotationSavedId] = useState<string | null>(null);
   const [annotationUnlockedByPhotoId, setAnnotationUnlockedByPhotoId] = useState<Record<string, boolean>>({});
 
+  const [memoStatus, setMemoStatus] = useState<"loading" | "ready" | "failed">("loading");
   const [memos, setMemos] = useState<Memo[]>([]);
   const [memoDraft, setMemoDraft] = useState("");
   const [memoDraftTouched, setMemoDraftTouched] = useState(false);
@@ -123,7 +128,8 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   const memoSavePromiseRef = useRef<Promise<void> | null>(null);
 
   const [hintSuggestions, setHintSuggestions] = useState<string[]>([]);
-  const [hintLoading, setHintLoading] = useState(false);
+  const [hintLoading, setHintLoading] = useState(true);
+  const hintRequest = useRef<AbortController | null>(null);
   const hintRequestedRef = useRef<string | null>(null);
 
   const [busy, setBusy] = useState(false);
@@ -185,18 +191,13 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   const changingStep = busy || finalSavingId !== null || annotationSavingId !== null;
   const hasFinalText = photos.some((photo) => Boolean(photo.final_fr?.trim()));
 
-  async function loadAll() {
-    const [entryData, photosData, memoData] = await Promise.all([
-      apiFetch<Entry>(`/api/entries/${id}`),
-      apiFetch<{ photos: EntryPhoto[] }>(`/api/entries/${id}/photos`),
-      apiFetch<{ memos: Memo[] }>(`/api/entries/${id}/memos`).catch(() => ({ memos: [] })),
-    ]);
-
+  async function loadPhotos(signal?: AbortSignal) {
+    const photosData = await apiFetch<{ photos: EntryPhoto[] }>(`/api/entries/${id}/photos`, { signal });
+    if (signal?.aborted) return;
     const orderedPhotos = (photosData.photos ?? []).slice().sort((a, b) => a.position - b.position);
-    setEntry(entryData);
+    setPhotosLoaded(true);
     setPhotos(orderedPhotos);
     draftWrites.current = new Map(orderedPhotos.map((photo) => [photo.id, Promise.resolve(photo.draft_fr)]));
-    setMemos(memoData.memos);
     setActivePhotoId((current) =>
       current && orderedPhotos.some((photo) => photo.id === current)
         ? current
@@ -240,9 +241,13 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       });
       return next;
     });
+  }
 
-    const selfNote = memoData.memos.find((memo) => memo.memo_type === "SELF_NOTE");
-    if (!memoDraftTouched) setMemoDraft(selfNote?.content ?? "");
+  async function loadEntry(signal?: AbortSignal) {
+    const data = await apiFetch<Entry>(`/api/entries/${id}`, { signal });
+    if (signal?.aborted) return;
+    setTitleFailed(false);
+    setEntry(data);
   }
 
   useEffect(() => {
@@ -250,9 +255,33 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       router.replace("/login");
       return;
     }
-    void loadAll().catch((err) => setError((err as Error).message));
+    const controller = new AbortController();
+    const { signal } = controller;
+    const onError = (err: Error) => { if (!signal.aborted) setError(err.message); };
+    void loadEntry(signal).catch((err) => {
+      if (signal.aborted) return;
+      setTitleFailed(true);
+      onError(err);
+    });
+    void loadPhotos(signal).catch(onError);
+    return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, router]);
+
+  useEffect(() => {
+    if (!getAccessToken() || memoStatus !== "loading") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void apiFetch<{ memos: Memo[] }>(`/api/entries/${id}/memos`, { signal })
+      .then(({ memos }) => {
+        if (signal.aborted) return;
+        setMemos(memos);
+        setMemoDraft(memos.find((memo) => memo.memo_type === "SELF_NOTE")?.content ?? "");
+        setMemoStatus("ready");
+      })
+      .catch(() => { if (!signal.aborted) setMemoStatus("failed"); });
+    return () => controller.abort();
+  }, [id, memoStatus]);
 
   useEffect(() => {
     if (activeStep !== "draft" || busy || !activePhoto || !isDraftEditable(activePhoto.status) || !activePhoto.draft_fr.trim()) return;
@@ -265,18 +294,18 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   }, [activeStep, busy, activePhoto?.id, activePhoto?.draft_fr, activePhoto?.status]);
 
   useEffect(() => {
-    if (!entry || !memoDraftTouched || !memoPendingSave) return;
+    if (!memoDraftTouched || !memoPendingSave) return;
     const timer = setTimeout(() => void saveSelfNote(memoDraft), 900);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry?.id, memoDraft, memoDraftTouched, memoPendingSave]);
+  }, [memoDraft, memoDraftTouched, memoPendingSave]);
 
   useEffect(() => {
-    if (!entry || !hasFinalText || hintRequestedRef.current === entry.id) return;
-    hintRequestedRef.current = entry.id;
+    if (!hasFinalText || hintRequestedRef.current === id) return;
+    hintRequestedRef.current = id;
     void requestHints();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry?.id, hasFinalText]);
+  }, [id, hasFinalText]);
 
   function setActiveStep(next: EditorStep) {
     if (!activePhoto) return;
@@ -488,16 +517,23 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
     setActiveStep("submit");
   }
 
-  async function requestHints() {
+  useEffect(() => () => hintRequest.current?.abort(), []);
+
+  async function requestHints(refresh = false) {
+    if (!refresh) setHintSuggestions([]);
+    hintRequest.current?.abort();
+    const controller = new AbortController();
+    hintRequest.current = controller;
+    const { signal } = controller;
     setHintLoading(true);
     setError(null);
     try {
-      const result = await apiFetch<{ suggestions: string[] }>(`/api/entries/${id}/memos/auto`);
-      setHintSuggestions(result.suggestions);
+      const result = await apiFetch<{ suggestions: string[] }>(`/api/entries/${id}/memos/auto`, { signal });
+      if (!signal.aborted) setHintSuggestions(result.suggestions);
     } catch (err) {
-      setError((err as Error).message);
+      if (!signal.aborted) setError((err as Error).message);
     } finally {
-      setHintLoading(false);
+      if (!signal.aborted) setHintLoading(false);
     }
   }
 
@@ -562,7 +598,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
         ...current,
         [format]: `/api/exports/${result.token}/download`,
       }));
-      await loadAll();
+      await Promise.all([loadEntry(), loadPhotos()]);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -571,10 +607,9 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
     }
   }
 
-  if (!entry) {
-    return error ? <p className="error" role="alert">{error}</p> : (
-      <Loading layout="form" label={t("エントリーを読み込み中", "Chargement de l’entrée")} />
-    );
+  const title = entry || titleFailed ? entry?.title_fr || "PHOTO-TEXTE" : null;
+  if (!photosLoaded) {
+    return error ? <p className="error" role="alert">{error}</p> : <EntryLoading title={title} />;
   }
 
   const japaneseText = sourceLocked ? (
@@ -596,7 +631,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
   return (
     <div className="page-stack editor-page">
       <EntryProgress
-        title={entry.title_fr || "PHOTO-TEXTE"}
+        title={title}
         current={activeStep}
         onNavigate={setActiveStep}
         reached={reachedStep}
@@ -606,32 +641,34 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
       {activePhoto ? (
         <>
           {activeStep !== "submit" && photos.length > 1 ? <div className="editor-photo-toolbar" aria-label={t("写真の切り替え", "Navigation des photos")}>
-            <button
-              type="button"
-              className="btn-secondary editor-photo-arrow"
-              onClick={() => goToPhoto(activePhotoIndex - 1)}
-              disabled={changingStep || activePhotoIndex <= 0}
-              aria-label={t("前の写真", "Photo précédente")}
-              title={t("前の写真", "Photo précédente")}
-            >
-              <Icon name="chevron-left" />
-            </button>
+            <Hint text={t("前の写真", "Photo précédente")}>
+              <button
+                type="button"
+                className="btn-secondary editor-photo-arrow"
+                onClick={() => goToPhoto(activePhotoIndex - 1)}
+                disabled={changingStep || activePhotoIndex <= 0}
+                aria-label={t("前の写真", "Photo précédente")}
+              >
+                <Icon name="chevron-left" />
+              </button>
+            </Hint>
             <div className="editor-photo-position">
               {activePhoto.photo_preview_url && (
                 <DeferredPhoto entryId={activePhoto.entry_id} className="editor-active-thumb" src={activePhoto.photo_preview_url} alt="" />
               )}
               <strong>{t(`写真 ${activePhotoIndex + 1} / ${photos.length}`, `Photo ${activePhotoIndex + 1} / ${photos.length}`)}</strong>
             </div>
-            <button
-              type="button"
-              className="btn-secondary editor-photo-arrow"
-              onClick={() => goToPhoto(activePhotoIndex + 1)}
-              disabled={changingStep || activePhotoIndex >= photos.length - 1}
-              aria-label={t("次の写真", "Photo suivante")}
-              title={t("次の写真", "Photo suivante")}
-            >
-              <Icon name="chevron-right" />
-            </button>
+            <Hint text={t("次の写真", "Photo suivante")}>
+              <button
+                type="button"
+                className="btn-secondary editor-photo-arrow"
+                onClick={() => goToPhoto(activePhotoIndex + 1)}
+                disabled={changingStep || activePhotoIndex >= photos.length - 1}
+                aria-label={t("次の写真", "Photo suivante")}
+              >
+                <Icon name="chevron-right" />
+              </button>
+            </Hint>
           </div> : null}
 
           {activeStep === "draft" ? (
@@ -655,13 +692,14 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                 <label>
                   {t("フランス語タイトル", "Titre en français")}
                   <input
-                    value={entry.title_fr}
-                    readOnly={!isDraftEditable(entry.status)}
+                    value={entry?.title_fr ?? ""}
+                    disabled={!entry}
+                    readOnly={!entry || !isDraftEditable(entry.status)}
                     onChange={(event) => {
                       markStepEdited();
-                      setEntry({ ...entry, title_fr: event.target.value });
+                      if (entry) setEntry({ ...entry, title_fr: event.target.value });
                     }}
-                    onBlur={() => { if (isDraftEditable(entry.status)) void updateEntryTitle(entry.title_fr); }}
+                    onBlur={() => { if (entry && isDraftEditable(entry.status)) void updateEntryTitle(entry.title_fr); }}
                     maxLength={200}
                   />
                 </label>
@@ -790,20 +828,21 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
               ) : null}
               <div className="editor-final-actions">
                 {activePhoto.status !== "EXPORTED" && activeFinalDraft !== activeGeneratedFinal && (
-                  <button
-                    type="button"
-                    className="editor-undo"
-                    onClick={() => {
-                      markStepEdited();
-                      setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: activeGeneratedFinal }));
-                    }}
-                    disabled={finalSavingId !== null}
-                    aria-label={t("元に戻す", "Rétablir la version générée")}
-                    title={t("元に戻す", "Rétablir la version générée")}
-                  >
-                    <Icon name="undo" />
-                    <span>{t("元に戻す", "Rétablir")}</span>
-                  </button>
+                  <Hint text={t("元に戻す", "Rétablir la version générée")}>
+                    <button
+                      type="button"
+                      className="editor-undo"
+                      onClick={() => {
+                        markStepEdited();
+                        setFinalDraftByPhotoId((current) => ({ ...current, [activePhoto.id]: activeGeneratedFinal }));
+                      }}
+                      disabled={finalSavingId !== null}
+                      aria-label={t("元に戻す", "Rétablir la version générée")}
+                    >
+                      <Icon name="undo" />
+                      <span>{t("元に戻す", "Rétablir")}</span>
+                    </button>
+                  </Hint>
                 )}
                 <button
                   type="button"
@@ -840,12 +879,14 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                   <div className="editor-card-heading">
                     <h2>{t("ヒント", "Conseils")}</h2>
                     <span className="status-note">AI</span>
-                    <button type="button" className="icon-button" onClick={() => void requestHints()} disabled={hintLoading} aria-label={t("ヒントを再生成", "Regénérer les conseils")} title={t("ヒントを再生成", "Regénérer les conseils")}>
-                      <Icon name="refresh" />
-                    </button>
+                    <Hint text={t("ヒントを再生成", "Regénérer les conseils")}>
+                      <button type="button" className="icon-button" onClick={() => void requestHints(true)} disabled={hintLoading} aria-label={t("ヒントを再生成", "Regénérer les conseils")}>
+                        <Icon name="refresh" />
+                      </button>
+                    </Hint>
                   </div>
-                  {hintLoading ? (
-                    <p>{t("ヒントを生成中…", "Génération des conseils…")}</p>
+                  {hintLoading && !hintSuggestions.length ? (
+                    <Loading layout="text" label={t("ヒントを生成中…", "Génération des conseils…")} />
                   ) : hintSuggestions.length ? (
                     <ul className="editor-hint-list">
                       {hintSuggestions.map((hint, index) => <li key={`${index}-${hint}`}>{hint}</li>)}
@@ -859,7 +900,14 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                   <div className="editor-card-heading">
                     <h2>{t("メモ", "Notes")}</h2>
                   </div>
-                  <textarea
+                  {memoStatus === "loading" && <Loading layout="text" label={t("メモを読み込み中", "Chargement des notes")} />}
+                  {memoStatus === "failed" && (
+                    <div className="entry-diff-error" role="alert">
+                      {t("メモを読み込めませんでした。", "Notes indisponibles.")}
+                      <button type="button" onClick={() => setMemoStatus("loading")}>{t("再試行", "Réessayer")}</button>
+                    </div>
+                  )}
+                  {memoStatus === "ready" && <textarea
                     aria-label={t("メモ", "Notes")}
                     rows={8}
                     value={memoDraft}
@@ -870,7 +918,7 @@ export function EntryWizard({ id, initialPhotoId }: { id: string; initialPhotoId
                       setMemoPendingSave(true);
                     }}
                     placeholder={t("気づいたことを自分の言葉で", "Vos remarques, avec vos mots")}
-                  />
+                  />}
                   <p className="field-meta">{t("提出ファイルに含まれます。", "Incluses dans les fichiers à remettre.")}</p>
                   <div className="editor-card-actions">
                     <button type="button" onClick={() => void saveSelfNote(memoDraft)} disabled={memoSaving || !memoPendingSave}>

@@ -1,8 +1,9 @@
 'use client';
 
+import { ValidatedInput } from '@/components/ValidatedInput';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { FormEvent, Suspense, useState } from 'react';
+import { FormEvent, Suspense, useState, useTransition } from 'react';
 
 import { apiFetch } from '@/lib/api/fetcher';
 import { setAccessToken } from '@/lib/auth/token-store';
@@ -13,22 +14,23 @@ type ProfileCheck = {
   updated_at: string | null;
 };
 
-function LoginContent() {
+type Mode = 'login' | 'signup';
+
+function LoginContent({ initialMode }: { initialMode: Mode | null }) {
   const router = useRouter();
-  const searchParams = useSearchParams();
   const { language } = useLanguage();
   const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
-  const [mode, setMode] = useState<'login' | 'signup'>(
-    searchParams.get('mode') === 'signup' ? 'signup' : 'login'
-  );
+  const [mode, setMode] = useState(initialMode);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [navigating, navigate] = useTransition();
+  const busy = !mode || sending || navigating;
 
-  function switchMode(nextMode: 'login' | 'signup') {
+  function switchMode(nextMode: Mode) {
     setMode(nextMode);
     router.replace(nextMode === 'signup' ? '/login?mode=signup' : '/login');
   }
@@ -39,17 +41,18 @@ function LoginContent() {
       const hasConfigured = Boolean(
         profile?.created_at && profile?.updated_at && profile.created_at !== profile.updated_at
       );
-      router.push(hasConfigured ? '/' : '/settings');
+      navigate(() => router.push(hasConfigured ? '/' : '/settings'));
     } catch (err) {
-      router.push('/settings');
+      navigate(() => router.push('/settings'));
     }
   }
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setError(null);
     setNotice(null);
-    setBusy(true);
+    setSending(true);
 
     try {
       const endpoint = mode === 'login' ? '/api/auth/login' : '/api/auth/signup';
@@ -83,8 +86,10 @@ function LoginContent() {
 
       setAccessToken('cookie-session');
       await routeAfterLogin();
+    } catch {
+      setError(t('通信に失敗しました。再度お試しください。', 'Erreur réseau. Veuillez réessayer.'));
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   }
 
@@ -120,10 +125,10 @@ function LoginContent() {
             {t('新規登録', 'Créer un compte')}
           </button>
         </div>
-        <form onSubmit={onSubmit}>
+        <form key={mode} onSubmit={onSubmit}>
           <label>
             {t('メールアドレス', 'Adresse e-mail')}
-            <input
+            <ValidatedInput
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -133,7 +138,7 @@ function LoginContent() {
           </label>
           <label>
             {t('パスワード', 'Mot de passe')}
-            <input
+            <ValidatedInput
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -153,13 +158,13 @@ function LoginContent() {
               />
             </label>
           ) : null}
-          <button type="submit" disabled={busy}>
+          {mode && <button type="submit" disabled={busy}>
             {busy
               ? t('処理中...', 'Traitement...')
               : mode === 'login'
                 ? t('ログイン', 'Connexion')
                 : t('アカウント作成', 'Créer un compte')}
-          </button>
+          </button>}
         </form>
         {mode === 'login' ? (
           <p><Link href="/reset-password">{t('パスワードを忘れた方', 'Mot de passe oublié ?')}</Link></p>
@@ -171,10 +176,15 @@ function LoginContent() {
   );
 }
 
+function LoginFromUrl() {
+  const params = useSearchParams();
+  return <LoginContent initialMode={params.get('mode') === 'signup' ? 'signup' : 'login'} />;
+}
+
 export default function LoginPage() {
   return (
-    <Suspense fallback={<div className="page-stack" />}>
-      <LoginContent />
+    <Suspense fallback={<LoginContent initialMode={null} />}>
+      <LoginFromUrl />
     </Suspense>
   );
 }
