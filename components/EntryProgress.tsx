@@ -8,19 +8,19 @@ import { useLanguage } from "@/components/LanguageProvider";
 import { steps, stepIndex, type EditorStep } from "@/lib/entries/editor-progress";
 
 type Props = {
-  title: string;
-  current: EditorStep;
+  title: string | null;
+  current: EditorStep | null;
   onNavigate?: (step: EditorStep) => void;
   reached?: EditorStep;
   busy?: boolean;
 };
 
-export function EntryProgress({ title, current, onNavigate, reached = current, busy }: Props) {
+export function EntryProgress({ title, current, onNavigate, reached, busy }: Props) {
   const { language } = useLanguage();
   const t = (ja: string, fr: string) => (language === "fr" ? fr : ja);
-  const index = stepIndex(current);
+  const index = current === null ? -1 : stepIndex(current);
   const previous = steps[index - 1];
-  const reachedIndex = stepIndex(reached);
+  const reachedIndex = reached ? stepIndex(reached) : index;
   const resume = reachedIndex > index ? steps[reachedIndex] : null;
   const progress = useRef<HTMLOListElement>(null);
   const lastStep = useRef(current);
@@ -54,7 +54,7 @@ export function EntryProgress({ title, current, onNavigate, reached = current, b
           </button>
         )}
       </div>
-      <h1>{title}</h1>
+      <h1>{title === null ? <span className="skeleton entry-title-loading" aria-hidden="true" /> : title}</h1>
       <ol ref={progress} className="entry-progress" aria-label={t("作成の進み具合", "Étapes de création")}>
         {steps.map((step, position) => {
           const active = position === index;

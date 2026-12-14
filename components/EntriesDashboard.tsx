@@ -1,8 +1,10 @@
 'use client';
 
+import { Hint } from '@/components/Hint';
+import { Dropdown } from '@/components/Dropdown';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { apiFetch } from '@/lib/api/fetcher';
 import { getAccessToken } from '@/lib/auth/token-store';
@@ -11,6 +13,7 @@ import { EntryDiffComparison } from '@/components/EntryDiffComparison';
 import { useLanguage } from '@/components/LanguageProvider';
 import { Loading } from '@/components/Loading';
 import { DeferredPhoto } from '@/components/DeferredPhoto';
+import { DeleteDialog } from '@/components/DeleteDialog';
 import { Icon } from '@/components/Icon';
 
 const NEW_ENTRY_DRAFT_STORAGE_KEY = 'photo-texte:new-entry-draft:v1';
@@ -53,11 +56,11 @@ type EntryItem = {
   }[];
   updated_at: string;
   is_local_draft?: boolean;
+  hasIndexedDraft?: boolean;
 };
 
-function EntryActions({ entry, deleting, onDelete }: {
+function EntryActions({ entry, onDelete }: {
   entry: EntryItem;
-  deleting: boolean;
   onDelete: () => void;
 }) {
   const { language } = useLanguage();
@@ -74,34 +77,35 @@ function EntryActions({ entry, deleting, onDelete }: {
 
   return (
     <div className="entry-actions">
-      <Link href={href} className="entry-open-btn" aria-label={label} title={label}>
-        <Icon name={exported ? 'arrow-right' : 'edit'} />
-        <span>{label}</span>
-      </Link>
-      <button
-        type="button"
-        className="entry-delete"
-        onClick={onDelete}
-        disabled={deleting}
-        aria-label={t('このエントリーを削除', 'Supprimer cette entrée')}
-        title={t('このエントリーを削除', 'Supprimer cette entrée')}
-      >
-        <Icon name="trash" />
-        <span>{t('削除', 'Supprimer')}</span>
-      </button>
+      <Hint text={label}>
+        <Link href={href} className="entry-open-btn" aria-label={label}>
+          <Icon name={exported ? 'arrow-right' : 'edit'} />
+          <span>{label}</span>
+        </Link>
+      </Hint>
+      <Hint text={t('このエントリーを削除', 'Supprimer cette entrée')}>
+        <button
+          type="button"
+          className="entry-delete"
+          onClick={onDelete}
+          aria-label={t('このエントリーを削除', 'Supprimer cette entrée')}
+        >
+          <Icon name="trash" />
+          <span>{t('削除', 'Supprimer')}</span>
+        </button>
+      </Hint>
     </div>
   );
 }
 
-function EntryAccordion({ entry, deleting, onDelete, children }: {
+function EntryAccordion({ entry, onDelete, children }: {
   entry: EntryItem;
-  deleting: boolean;
   onDelete: () => void;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(false);
   const inlineActions = !entry.is_local_draft && entry.entry_photos?.length === 1;
-  const actions = <EntryActions entry={entry} deleting={deleting} onDelete={onDelete} />;
+  const actions = <EntryActions entry={entry} onDelete={onDelete} />;
 
   return (
     <details className="accordion-card" onToggle={(event) => setOpen(event.currentTarget.open)}>
@@ -136,34 +140,38 @@ function EntryPhotoRow({ entry, photo, open, children }: {
   const openLabel = exported ? t('開く', 'Ouvrir') : t('編集', 'Modifier');
 
   const multiple = entry.entry_photos.length > 1;
-  const canCompare = open && !entry.is_local_draft && Boolean(photo.final_fr);
+  // <details> reveals its contents before React receives the toggle event.
+  // Only the request should wait for that event, not the placeholder.
+  const canCompare = !entry.is_local_draft && Boolean(photo.final_fr);
+  const awaitingComparison = canCompare && !diff && !failed;
   const hasChanges = diff && diff.before !== diff.after;
   const comparisonLabel = comparing ? t('比較を隠す', 'Texte final seul') : t('比較する', 'Comparer');
 
   useEffect(() => {
-    if (!canCompare || failed || diff) return;
+    if (!open || !awaitingComparison) return;
     const controller = new AbortController();
     const { signal } = controller;
     apiFetch<{ diff: ReadOnlyDiff }>(`/api${photoPath}/diff`, { signal })
       .then((result) => { if (!signal.aborted) setDiff(result.diff); })
       .catch(() => { if (!signal.aborted) setFailed(true); });
     return () => controller.abort();
-  }, [canCompare, photoPath, failed, diff]);
+  }, [open, awaitingComparison, photoPath]);
 
   const tools = (multiple || children) && (
     <div className="entry-photo-tools">
       {multiple && (
         <h2>
           {!entry.is_local_draft ? (
-            <Link
-              href={{ pathname: entryPath, query: { photo: photo.id } }}
-              className="entry-photo-link"
-              aria-label={t(`${caption}を${openLabel}`, `${openLabel} la photo ${photo.position}`)}
-              title={openLabel}
-            >
-              {caption}
-              <Icon name={exported ? 'arrow-right' : 'edit'} width="15" height="15" />
-            </Link>
+            <Hint text={openLabel}>
+              <Link
+                href={{ pathname: entryPath, query: { photo: photo.id } }}
+                className="entry-photo-link"
+                aria-label={t(`${caption}を${openLabel}`, `${openLabel} la photo ${photo.position}`)}
+              >
+                {caption}
+                <Icon name={exported ? 'arrow-right' : 'edit'} width="15" height="15" />
+              </Link>
+            </Hint>
           ) : caption}
         </h2>
       )}
@@ -188,14 +196,15 @@ function EntryPhotoRow({ entry, photo, open, children }: {
     <section className="entry-photo-row" aria-label={caption}>
       {multiple && tools}
       <div className="entry-photo-copy" id={`copy-${entry.id}-${photo.id}`}>
-        {comparing && hasChanges ? (
+        {awaitingComparison ? (
+          <Loading layout="comparison" label={t('比較を読み込み中', 'Chargement de la comparaison')} />
+        ) : comparing && hasChanges ? (
           <EntryDiffComparison diff={diff} />
         ) : photo.final_fr ? (
           <p className="entry-diff-text" lang="fr">{photo.final_fr}</p>
         ) : (
           <span className="status-note">{t('作成中', 'En cours')}</span>
         )}
-        {canCompare && !diff && !failed && <Loading layout="comparison" label={t('比較を読み込み中', 'Chargement de la comparaison')} />}
         {comparing && failed && (
           <div className="entry-diff-error" role="alert">
             {t('比較を読み込めませんでした。', 'Comparaison indisponible.')}
@@ -260,11 +269,14 @@ export function EntriesDashboard() {
   ] as const;
   const [entries, setEntries] = useState<EntryItem[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EntryItem | null>(null);
   const [localDraft, setLocalDraft] = useState<EntryItem | null>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<(typeof statusOptions)[number]['value']>('ALL');
-  const [loading, setLoading] = useState(true);
+  const [listLoading, setListLoading] = useState(true);
+  const [draftLoading, setDraftLoading] = useState(true);
+  const loading = listLoading || (draftLoading && (statusFilter === 'ALL' || statusFilter === 'DRAFT_FR'));
 
   useEffect(() => {
     if (!getAccessToken()) {
@@ -273,15 +285,16 @@ export function EntriesDashboard() {
     }
 
     let active = true;
-    const raw = window.localStorage.getItem(NEW_ENTRY_DRAFT_STORAGE_KEY);
+    const controller = new AbortController();
     let parsed: LocalNewEntryDraft | null = null;
     try {
+      const raw = window.localStorage.getItem(NEW_ENTRY_DRAFT_STORAGE_KEY);
       parsed = raw ? (JSON.parse(raw) as LocalNewEntryDraft) : null;
     } catch {
       parsed = null;
     }
 
-    loadIndexedDraft()
+    void loadIndexedDraft()
       .then((indexed) => {
         if (!active) return;
 
@@ -326,6 +339,7 @@ export function EntriesDashboard() {
           photo_preview_url: entryPhotos[0]?.photo_preview_url ?? null,
           entry_photos: entryPhotos,
           updated_at: indexed?.updatedAt || parsed?.updatedAt || new Date().toISOString(),
+          hasIndexedDraft: Boolean(indexed),
           is_local_draft: true
         });
       })
@@ -351,15 +365,17 @@ export function EntriesDashboard() {
           updated_at: parsed?.updatedAt || new Date().toISOString(),
           is_local_draft: true
         });
-      });
+      })
+      .finally(() => { if (active) setDraftLoading(false); });
 
-    apiFetch<{ entries: EntryItem[] }>('/api/entries')
-      .then((res) => setEntries(res.entries))
-      .catch((err) => setError(err.message))
-      .finally(() => setLoading(false));
+    void apiFetch<{ entries: EntryItem[] }>('/api/entries', { signal: controller.signal })
+      .then((res) => { if (active) setEntries(res.entries); })
+      .catch((err) => { if (active) setError(err.message); })
+      .finally(() => { if (active) setListLoading(false); });
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [router, language]);
 
@@ -399,35 +415,15 @@ export function EntriesDashboard() {
 
   async function deleteEntry(entry: EntryItem) {
     if (entry.is_local_draft) {
-      if (!confirm(t('この端末の作成途中データを削除します。よろしいですか？', 'Supprimer ce brouillon local de cet appareil ?'))) {
-        return;
-      }
+      if (entry.hasIndexedDraft) await clearIndexedDraft();
       window.localStorage.removeItem(NEW_ENTRY_DRAFT_STORAGE_KEY);
-      void clearIndexedDraft().catch(() => undefined);
       setLocalDraft(null);
       return;
     }
 
-    if (
-      !confirm(
-        t(
-          `「${entry.title_fr}」を削除します。写真・メモ・エクスポートも削除されます。よろしいですか？`,
-          `Supprimer « ${entry.title_fr} » ? Les photos, notes et exports seront aussi supprimés.`
-        )
-      )
-    ) {
-      return;
-    }
-    setDeletingId(entry.id);
     setError(null);
-    try {
-      await apiFetch(`/api/entries/${entry.id}`, { method: 'DELETE' });
-      setEntries((prev) => prev.filter((item) => item.id !== entry.id));
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setDeletingId(null);
-    }
+    await apiFetch(`/api/entries/${entry.id}`, { method: 'DELETE' });
+    setEntries((prev) => prev.filter((item) => item.id !== entry.id));
   }
 
   function formatUpdatedAt(value: string) {
@@ -463,32 +459,39 @@ export function EntriesDashboard() {
 
       <div className="entries-list-shell">
         <div className="list-toolbar">
-          <label className="icon-field">
+          <div className="icon-field">
             <Icon name="search" />
-            <span className="visually-hidden">{t('検索', 'Recherche')}</span>
             <input
+              ref={searchRef}
+              aria-label={t('検索', 'Recherche')}
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder={t('エントリーを検索', 'Rechercher une entrée')}
+              placeholder={t('エントリーを検索', 'Rechercher')}
             />
-          </label>
-          <label className="icon-field status-filter">
-            <Icon name="filter" />
-            <span className="visually-hidden">{t('ステータス', 'Statut')}</span>
-            <select value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}>
-              {statusOptions.map((option) => (
-                <option key={option.value} value={option.value}>
-                  {option.label}
-                </option>
-              ))}
-            </select>
-          </label>
+            {query && (
+              <button
+                type="button"
+                className="search-clear"
+                aria-label={t('検索をクリア', 'Effacer la recherche')}
+                onClick={() => { setQuery(''); searchRef.current?.focus(); }}
+              >
+                <Icon name="close" width="16" height="16" />
+              </button>
+            )}
+          </div>
+          <Dropdown
+            filter
+            label={t('ステータス', 'Statut')}
+            value={statusFilter}
+            options={statusOptions}
+            onChange={setStatusFilter}
+          />
         </div>
 
         {query || statusFilter !== 'ALL' ? (
           <div className="filter-summary" role="status">
-            <span>{t(`${filteredEntries.length} 件`, `${filteredEntries.length} résultat(s)`)}</span>
+            <span>{!loading && !error && t(`${filteredEntries.length} 件`, `${filteredEntries.length} résultat(s)`)}</span>
             <button type="button" onClick={() => { setQuery(''); setStatusFilter('ALL'); }}>
               {t('クリア', 'Effacer')}
             </button>
@@ -496,43 +499,48 @@ export function EntriesDashboard() {
         ) : null}
 
         <div className="entry-list">
-          {loading ? (
-            <Loading layout="entries" label={t('エントリーを読み込み中', 'Chargement des entrées')} />
-          ) : filteredEntries.length ? (
-            filteredEntries.map((entry) => {
-              const cover = entry.photo_preview_url ?? entry.entry_photos?.[0]?.photo_preview_url;
-              return (
-                <EntryAccordion
-                  key={entry.id}
-                  entry={entry}
-                  deleting={deletingId === entry.id}
-                  onDelete={() => void deleteEntry(entry)}
-                >
-                  <summary className="accordion-head">
-                    {cover ? (
-                      <DeferredPhoto src={cover} entryId={entry.id} className="entry-cover" alt="" />
-                    ) : (
-                      <span className="entry-cover" aria-hidden="true"><Icon name="image" /></span>
-                    )}
-                    <div className="entry-summary-copy">
-                      <strong>{entry.title_fr}</strong>
-                      <div className="timeline-detail">
-                        <time dateTime={entry.updated_at} title={new Date(entry.updated_at).toLocaleString(language === 'fr' ? 'fr-FR' : 'ja-JP')}>
+          {filteredEntries.map((entry) => {
+            const cover = entry.photo_preview_url ?? entry.entry_photos?.[0]?.photo_preview_url;
+            return (
+              <EntryAccordion
+                key={entry.id}
+                entry={entry}
+                onDelete={() => setDeleteTarget(entry)}
+              >
+                <summary className="accordion-head">
+                  {cover ? (
+                    <DeferredPhoto src={cover} entryId={entry.id} className="entry-cover" alt="" />
+                  ) : (
+                    <span className="entry-cover" aria-hidden="true"><Icon name="image" /></span>
+                  )}
+                  <div className="entry-summary-copy">
+                    <strong>{entry.title_fr}</strong>
+                    <div className="timeline-detail">
+                      <Hint text={new Date(entry.updated_at).toLocaleString(language === 'fr' ? 'fr-FR' : 'ja-JP')}>
+                        <time dateTime={entry.updated_at}>
                           {formatUpdatedAt(entry.updated_at)}
                         </time>
-                      </div>
-                      {entry.is_local_draft ? (
-                        <div className="timeline-detail">
-                          {t('この端末の下書き', 'Brouillon local (cet appareil)')}
-                        </div>
-                      ) : null}
+                      </Hint>
                     </div>
-                    <Icon name="chevron-down" className="accordion-chevron" />
-                  </summary>
-                </EntryAccordion>
-              );
-            })
-          ) : (
+                    {entry.is_local_draft ? (
+                      <div className="timeline-detail">
+                        {t('この端末の下書き', 'Brouillon local (cet appareil)')}
+                      </div>
+                    ) : null}
+                  </div>
+                  <Icon name="chevron-down" className="accordion-chevron" />
+                </summary>
+              </EntryAccordion>
+            );
+          })}
+          {loading && (
+            <Loading
+              layout="entries"
+              compact={!listLoading || filteredEntries.length > 0}
+              label={listLoading ? t('エントリーを読み込み中', 'Chargement des entrées') : t('下書きを読み込み中', 'Chargement du brouillon')}
+            />
+          )}
+          {!loading && !error && !filteredEntries.length && (
             <p className="empty-state">
               <Icon name={orderedEntries.length ? 'search' : 'image'} />
               {orderedEntries.length
@@ -542,6 +550,25 @@ export function EntriesDashboard() {
           )}
         </div>
       </div>
+      {deleteTarget && (
+        <DeleteDialog
+          title={deleteTarget.is_local_draft
+            ? t('下書きを削除しますか？', 'Supprimer le brouillon ?')
+            : t('エントリーを削除しますか？', 'Supprimer l’entrée ?')}
+          onDismiss={() => setDeleteTarget(null)}
+          onConfirm={() => deleteEntry(deleteTarget)}
+        >
+          {deleteTarget.is_local_draft
+            ? t(
+                `この端末から「${deleteTarget.title_fr}」の下書きを削除します。この操作は取り消せません。`,
+                `Le brouillon « ${deleteTarget.title_fr} » sera supprimé de cet appareil. Cette action est irréversible.`
+              )
+            : t(
+                `「${deleteTarget.title_fr}」の写真、メモ、エクスポートも削除されます。この操作は取り消せません。`,
+                `Les photos, notes et exports de « ${deleteTarget.title_fr} » seront aussi supprimés. Cette action est irréversible.`
+              )}
+        </DeleteDialog>
+      )}
     </div>
   );
 }

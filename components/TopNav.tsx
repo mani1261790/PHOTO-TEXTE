@@ -1,5 +1,7 @@
 'use client';
 
+import { Loading } from '@/components/Loading';
+import { Hint } from '@/components/Hint';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
@@ -18,7 +20,8 @@ export function TopNav() {
   const pathname = usePathname();
   const { language, setLanguage } = useLanguage();
   const t = (ja: string, fr: string) => (language === 'fr' ? fr : ja);
-  const [isAuthed, setIsAuthed] = useState(false);
+  const [isAuthed, setIsAuthed] = useState<boolean | null>(null);
+  const [signingOut, setSigningOut] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuToggleRef = useRef<HTMLButtonElement>(null);
 
@@ -53,6 +56,7 @@ export function TopNav() {
   }, [menuOpen]);
 
   const handleLogout = async () => {
+    setSigningOut(true);
     await fetch('/api/auth/sign-out', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -61,6 +65,7 @@ export function TopNav() {
     }).catch(() => undefined);
     clearAccessToken();
     setIsAuthed(false);
+    setSigningOut(false);
     closeMenu();
     router.push('/login');
   };
@@ -81,7 +86,9 @@ export function TopNav() {
           className={`topnav-links${menuOpen ? ' open' : ''}`}
           aria-label={t('主要メニュー', 'Menu principal')}
         >
-          {isAuthed ? (
+          {isAuthed === null ? (
+            <Loading layout="navigation" label={t('メニューを読み込み中', 'Chargement du menu')} />
+          ) : isAuthed ? (
             <>
               <Link href="/" onClick={closeMenu} aria-current={pathname === '/' || pathname === '/entries' ? 'page' : undefined}>
                 <Icon name="entries" />
@@ -91,9 +98,9 @@ export function TopNav() {
                 <Icon name="settings" />
                 {t('設定', 'Paramètres')}
               </Link>
-              <button type="button" className="topnav-action" onClick={handleLogout}>
+              <button type="button" className="topnav-action" onClick={handleLogout} disabled={signingOut} aria-busy={signingOut}>
                 <Icon name="log-out" />
-                {t('ログアウト', 'Déconnexion')}
+                {signingOut ? t('ログアウト中…', 'Déconnexion…') : t('ログアウト', 'Déconnexion')}
               </button>
             </>
           ) : (
@@ -112,28 +119,32 @@ export function TopNav() {
         <div className="topnav-utilities">
           <fieldset className="language-switcher" aria-label={t('表示言語', "Langue d'affichage")}>
             <legend className="visually-hidden">{t('表示言語', "Langue d'affichage")}</legend>
-            <label className="language-option" title="日本語">
-              <input
-                type="radio"
-                name="service-language"
-                value="ja"
-                checked={language === 'ja'}
-                onChange={() => setLanguage('ja')}
-              />
-              <span className="language-flag language-flag-ja" aria-hidden />
-              <span className="visually-hidden">日本語</span>
-            </label>
-            <label className="language-option" title="Français">
-              <input
-                type="radio"
-                name="service-language"
-                value="fr"
-                checked={language === 'fr'}
-                onChange={() => setLanguage('fr')}
-              />
-              <span className="language-flag language-flag-fr" aria-hidden />
-              <span className="visually-hidden">Français</span>
-            </label>
+            <Hint text="日本語">
+              <label className="language-option">
+                <input
+                  type="radio"
+                  name="service-language"
+                  value="ja"
+                  checked={language === 'ja'}
+                  onChange={() => setLanguage('ja')}
+                />
+                <span className="language-flag language-flag-ja" aria-hidden />
+                <span className="visually-hidden">日本語</span>
+              </label>
+            </Hint>
+            <Hint text="Français">
+              <label className="language-option">
+                <input
+                  type="radio"
+                  name="service-language"
+                  value="fr"
+                  checked={language === 'fr'}
+                  onChange={() => setLanguage('fr')}
+                />
+                <span className="language-flag language-flag-fr" aria-hidden />
+                <span className="visually-hidden">Français</span>
+              </label>
+            </Hint>
           </fieldset>
           <button
             ref={menuToggleRef}
